@@ -60,3 +60,19 @@ def test_a_failed_request_raises_and_leaves_nothing(sandbox) -> None:
     with pytest.raises(httpx.HTTPStatusError):
         fetch_workbook(client)
     assert not sandbox.exists()
+
+
+class BreaksPartWay(httpx.SyncByteStream):
+    def __iter__(self):
+        yield WORKBOOK_BYTES[:5]
+        raise httpx.ReadError("connection dropped")
+
+
+def test_a_download_that_breaks_part_way_leaves_nothing(sandbox) -> None:
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=BreaksPartWay()))
+    )
+    with pytest.raises(httpx.ReadError):
+        fetch_workbook(client)
+    assert not sandbox.exists()
+    assert not list(sandbox.parent.glob("*.part"))

@@ -56,4 +56,4 @@ test:
 	$(PY) -m pytest -q
 
 clean:
-	find . -path ./.venv -prune -o -type d -name __pycache__ -prune -exec rm -rf {} +
+	find src tests -type d -name __pycache__ -prune -exec rm -rf {} +

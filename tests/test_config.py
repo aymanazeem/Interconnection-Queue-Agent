@@ -1,6 +1,17 @@
 import pytest
 
-from src.config import Settings, settings, token_cost
+from src.config import PLACEHOLDER_API_KEY, REPO_ROOT, Settings, settings, token_cost
+
+# every setting .env.example mentions, cleared so a developer's shell cannot change the result.
+EXAMPLE_ENV_NAMES = [
+    "OPENAI_API_KEY",
+    "DRY_RUN",
+    "PJM_API_KEY",
+    "OPENAI_CHAT_MODEL",
+    "OPENAI_EXTRACT_MODEL",
+    "OPENAI_EMBED_MODEL",
+    "MAX_PDFS",
+]
 
 
 def test_settings_instance_is_available() -> None:
@@ -49,6 +60,29 @@ def test_a_dotenv_in_the_working_directory_is_ignored(monkeypatch, tmp_path) -> 
     (tmp_path / ".env").write_text("MAX_PDFS=987654\n")
     monkeypatch.chdir(tmp_path)
     assert Settings().max_pdfs != 987654
+
+
+def test_a_copied_env_example_is_a_dry_run_with_no_key_and_the_default_models(monkeypatch) -> None:
+    for name in EXAMPLE_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    example = Settings(_env_file=REPO_ROOT / ".env.example")
+    defaults = Settings(_env_file=None)
+    assert example.openai_api_key == PLACEHOLDER_API_KEY
+    assert example.dry_run is True
+    assert example.pjm_api_key == ""
+    for field in ("chat_model", "extract_model", "embed_model", "max_pdfs"):
+        assert getattr(example, field) == getattr(defaults, field)
+
+
+def test_a_blank_override_keeps_the_default(monkeypatch, tmp_path) -> None:
+    # uncommenting an empty line in .env.example must not set a model name to "".
+    for name in EXAMPLE_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("OPENAI_CHAT_MODEL=\nMAX_PDFS=\n")
+    loaded = Settings(_env_file=env_file)
+    assert loaded.chat_model == Settings(_env_file=None).chat_model
+    assert loaded.max_pdfs == 25
 
 
 def test_output_dirs_exist_after_load() -> None:

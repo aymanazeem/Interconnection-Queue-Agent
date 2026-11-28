@@ -45,20 +45,23 @@ def fetch_workbook(client: httpx.Client) -> Path:
     # written beside the destination and moved into place only once verified, so an
     # interrupted download never leaves a broken workbook where the panel build looks.
     partial = destination.with_name(destination.name + ".part")
-    with client.stream("GET", settings.lbnl_workbook_url) as response:
-        response.raise_for_status()
-        with partial.open("wb") as handle:
-            for block in response.iter_bytes(DOWNLOAD_CHUNK_BYTES):
-                handle.write(block)
-    actual = sha256_of(partial)
-    if actual != settings.lbnl_workbook_sha256:
-        partial.unlink()
-        raise ValueError(
-            f"the downloaded workbook has SHA-256 {actual}, not the pinned "
-            f"{settings.lbnl_workbook_sha256}. Berkeley Lab may have replaced the file. Check "
-            "https://emp.lbl.gov/queues, then update lbnl_workbook_url and lbnl_workbook_sha256 "
-            "in src/config.py"
-        )
+    try:
+        with client.stream("GET", settings.lbnl_workbook_url) as response:
+            response.raise_for_status()
+            with partial.open("wb") as handle:
+                for block in response.iter_bytes(DOWNLOAD_CHUNK_BYTES):
+                    handle.write(block)
+        actual = sha256_of(partial)
+        if actual != settings.lbnl_workbook_sha256:
+            raise ValueError(
+                f"the downloaded workbook has SHA-256 {actual}, not the pinned "
+                f"{settings.lbnl_workbook_sha256}. Berkeley Lab may have replaced the file. Check "
+                "https://emp.lbl.gov/queues, then update lbnl_workbook_url and lbnl_workbook_sha256 "
+                "in src/config.py"
+            )
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     partial.replace(destination)
     print(f"downloaded {destination.name}, and it matches the pinned checksum")
     return destination

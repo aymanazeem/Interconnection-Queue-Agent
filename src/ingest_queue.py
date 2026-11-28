@@ -21,6 +21,7 @@ import duckdb
 import pandas as pd
 
 from src.config import settings
+from src.fetch_queue import workbook_is_verified
 
 # the LBNL data sits on this sheet. the sheet opens with a banner row, so the real
 # column header is the second row.
@@ -229,9 +230,18 @@ def load_source(source: str, file: Path | None) -> pd.DataFrame:
     if source == "gridstatus":
         return read_gridstatus()
     if source == "lbnl":
-        path = file or settings.lbnl_workbook_path
+        if file is not None:
+            if not file.exists():
+                raise FileNotFoundError(f"no workbook at {file}")
+            return read_lbnl(file)
+        path = settings.lbnl_workbook_path
         if not path.exists():
             raise FileNotFoundError(f"no workbook at {path}, download it with make data")
+        # the default build only reads the pinned release, any other workbook is passed with --file.
+        if not workbook_is_verified(path):
+            raise ValueError(
+                f"the workbook at {path} is not the pinned release, download it again with make data"
+            )
         return read_lbnl(path)
     raise ValueError(f"unknown source {source!r}")
 
@@ -313,7 +323,10 @@ def main() -> None:
         help="path to an LBNL workbook, defaults to the pinned download in data/raw/queue",
     )
     args = parser.parse_args()
-    build_panel(args.source, args.file)
+    try:
+        build_panel(args.source, args.file)
+    except (FileNotFoundError, ValueError) as error:
+        raise SystemExit(f"could not build the panel: {error}") from error
     print(format_summary())
 
 

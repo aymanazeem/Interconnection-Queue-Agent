@@ -1,9 +1,10 @@
 """Write data/fixtures/sample_study.pdf, the synthetic study report the tests read.
 
 The tests need a small, readable PDF laid out like a PJM system impact study, with a cost
-summary, upgrade descriptions and a studied capacity. This one is invented: the project,
-places and figures belong to the fixture panel's made-up ac2115 row, and every page says
-it is not a PJM document. Rebuild it with python -m tests.make_sample_study.
+summary, upgrade descriptions and a studied capacity. This one is invented: the project
+and its figures belong to the fixture panel's made-up ac2115 row, whose queue number,
+county and substations are real names used only as labels. Every page says it is not a
+PJM document. Rebuild it with python -m tests.make_sample_study.
 """
 
 import fitz
@@ -12,7 +13,8 @@ from src.config import settings
 
 NOTICE = (
     "Synthetic test document for the Interconnection Queue Agent repository. It is not a PJM "
-    "report: the project, places and figures are invented."
+    "report: the project and every figure are invented, and the queue number, county and "
+    "substation names are used only as labels."
 )
 
 PAGES = [

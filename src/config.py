@@ -45,6 +45,8 @@ class Settings(BaseSettings):
         # anchored at the repo root, so a command run from another directory reads the same file.
         env_file=REPO_ROOT / ".env",
         env_file_encoding="utf-8",
+        # an override left blank keeps the default rather than setting an empty value.
+        env_ignore_empty=True,
         extra="ignore",
     )
 
@@ -54,7 +56,7 @@ class Settings(BaseSettings):
     pjm_api_key: str = ""
 
     # the env names carry an OPENAI_ prefix, the public attributes stay short.
-    chat_model: str = Field(default="gpt-4.1", validation_alias="OPENAI_CHAT_MODEL")
+    chat_model: str = Field(default="gpt-4.1-mini", validation_alias="OPENAI_CHAT_MODEL")
     extract_model: str = Field(default="gpt-4.1-nano", validation_alias="OPENAI_EXTRACT_MODEL")
     embed_model: str = Field(default="text-embedding-3-small", validation_alias="OPENAI_EMBED_MODEL")
 
@@ -107,7 +109,8 @@ class Settings(BaseSettings):
 
     @property
     def lbnl_workbook_path(self) -> Path:
-        return self.queue_raw_dir / "lbnl_ix_queue_data_file_thru2025.xlsx"
+        # named after the file in the url, so a newly pinned release keeps its own name.
+        return self.queue_raw_dir / self.lbnl_workbook_url.rsplit("/", 1)[-1]
 
     @property
     def pdf_raw_dir(self) -> Path:
