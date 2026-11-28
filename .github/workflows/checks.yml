@@ -10,9 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: checks-${{ github.ref }}
-  # A new push to a pull request replaces its older run; runs on main always finish.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A new push to a pull request replaces its older run; every other run has a group of its own.
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   checks:
@@ -22,7 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest and newest Python versions that every pinned package installs on.
+        # The oldest Python version the project supports, and the newest that every pinned
+        # package installs on Linux.
         python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v7
