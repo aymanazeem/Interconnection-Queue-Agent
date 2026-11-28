@@ -111,16 +111,16 @@ Extract the cost figures. This reads the top chunks of each study and writes a c
 make extract DRY_RUN=false
 ```
 
-Ask a question.
+Ask a question. Like the steps above, this only calls the API with DRY_RUN=false, and gives a canned reply otherwise.
 
 ```
-python -m src.cli ask "which projects have the highest network upgrade cost per kW and why"
+DRY_RUN=false python -m src.cli ask "which projects have the highest network upgrade cost per kW and why"
 ```
 
 For a running conversation that keeps context across turns, use chat instead.
 
 ```
-python -m src.cli chat
+DRY_RUN=false python -m src.cli chat
 ```
 
 ## Example

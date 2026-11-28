@@ -79,10 +79,11 @@ def test_a_blank_override_keeps_the_default(monkeypatch, tmp_path) -> None:
     for name in EXAMPLE_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     env_file = tmp_path / ".env"
-    env_file.write_text("OPENAI_CHAT_MODEL=\nMAX_PDFS=\n")
+    env_file.write_text("OPENAI_CHAT_MODEL=\nMAX_PDFS=\nDRY_RUN=\n")
     loaded = Settings(_env_file=env_file)
     assert loaded.chat_model == Settings(_env_file=None).chat_model
     assert loaded.max_pdfs == 25
+    assert loaded.dry_run is True
 
 
 def test_output_dirs_exist_after_load() -> None:
