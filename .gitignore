@@ -32,5 +32,11 @@ data/processed/*
 data/vectors/*
 !data/vectors/.gitkeep
 
-# planning docs stay local, they are not part of the shipped repo.
-/docs/
+# private working notes and local agent files
+AGENTS.md
+AGENTS.override.md
+PLANS.md
+.codex/
+.agents/
+.cursor/
+.local/
