@@ -1,10 +1,17 @@
 import shutil
 
+import gridstatus
+import openpyxl
+import pandas as pd
 import pytest
 
 from src.config import settings
 from src.ingest_queue import (
+    GRIDSTATUS_COLUMNS,
+    LBNL_COLUMNS,
+    LBNL_SHEET,
     build_projects_table,
+    load_source,
     normalize_frame,
     normalize_fuel,
     query_projects,
@@ -112,3 +119,53 @@ def test_is_withdrawn_tracks_status(panel) -> None:
         "SELECT is_withdrawn FROM projects WHERE queue_id IN ('z002', 'ac2115') ORDER BY queue_id"
     )
     assert [row["is_withdrawn"] for row in rows] == [False, True]
+
+
+def _write_lbnl_workbook(path, rows: list[dict]) -> None:
+    """Write a minimal workbook in the LBNL layout, a banner row above the real header."""
+    columns = list(LBNL_COLUMNS) + ["region"]
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = LBNL_SHEET
+    sheet.append(["Queued Up banner row"])
+    sheet.append(columns)
+    for row in rows:
+        sheet.append([row.get(column, "") for column in columns])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(path)
+
+
+def test_lbnl_source_reads_the_pinned_workbook_by_default(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    _write_lbnl_workbook(
+        settings.lbnl_workbook_path,
+        [
+            {"q_id": "AG1-001", "q_status": "withdrawn", "mw_1": 80, "region": "PJM"},
+            {"q_id": "J1234", "q_status": "active", "mw_1": 200, "region": "MISO"},
+        ],
+    )
+    raw = load_source("lbnl", None)
+    assert raw["queue_id"].tolist() == ["AG1-001"]
+
+
+def test_lbnl_source_without_a_workbook_says_how_to_download_it(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    with pytest.raises(FileNotFoundError, match="make data"):
+        load_source("lbnl", None)
+
+
+def test_gridstatus_source_uses_the_pjm_key_from_settings(monkeypatch) -> None:
+    # gridstatus reads only the process environment, so the key in .env has to be passed on.
+    seen = {}
+
+    class StandInPJM:
+        def __init__(self, api_key=None) -> None:
+            seen["api_key"] = api_key
+
+        def get_interconnection_queue(self) -> pd.DataFrame:
+            return pd.DataFrame(columns=list(GRIDSTATUS_COLUMNS))
+
+    monkeypatch.setattr(gridstatus, "PJM", StandInPJM)
+    monkeypatch.setattr(settings, "pjm_api_key", "a-pjm-key")
+    load_source("gridstatus", None)
+    assert seen["api_key"] == "a-pjm-key"

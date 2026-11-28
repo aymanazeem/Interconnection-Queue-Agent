@@ -17,6 +17,7 @@ def test_all_paths_sit_under_the_data_root() -> None:
     data_root = settings.data_dir
     paths = [
         settings.queue_raw_dir,
+        settings.lbnl_workbook_path,
         settings.pdf_raw_dir,
         settings.processed_dir,
         settings.queue_db_path,
@@ -40,6 +41,14 @@ def test_dry_run_defaults_to_true(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_max_pdfs_defaults_to_twenty_five(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MAX_PDFS", raising=False)
     assert Settings(_env_file=None).max_pdfs == 25
+
+
+def test_a_dotenv_in_the_working_directory_is_ignored(monkeypatch, tmp_path) -> None:
+    # settings read the .env at the repo root, so running from elsewhere changes nothing.
+    monkeypatch.delenv("MAX_PDFS", raising=False)
+    (tmp_path / ".env").write_text("MAX_PDFS=987654\n")
+    monkeypatch.chdir(tmp_path)
+    assert Settings().max_pdfs != 987654
 
 
 def test_output_dirs_exist_after_load() -> None:

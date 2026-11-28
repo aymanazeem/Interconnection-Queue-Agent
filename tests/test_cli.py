@@ -1,5 +1,7 @@
+import hashlib
+
 import src.cli as cli
-from src.config import settings
+from src.config import PLACEHOLDER_API_KEY, settings
 
 
 def _feed_inputs(monkeypatch, lines: list[str]) -> None:
@@ -21,13 +23,37 @@ def test_setup_check_reports_missing_pieces(monkeypatch, tmp_path, capsys) -> No
     cli.run_setup_check()
     out = capsys.readouterr().out
     assert "openai key: missing" in out
+    assert "queue workbook: missing, download it with make data" in out
     assert "queue panel: missing" in out
+    assert "study pdfs: none yet" in out
     assert "vector store: missing" in out
+
+
+def test_setup_check_treats_the_example_placeholder_as_no_key(monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.setattr(settings, "openai_api_key", PLACEHOLDER_API_KEY)
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    cli.run_setup_check()
+    assert "openai key: missing, .env still has the placeholder" in capsys.readouterr().out
+
+
+def test_setup_check_flags_a_workbook_that_is_not_the_pinned_release(monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    settings.lbnl_workbook_path.parent.mkdir(parents=True)
+    settings.lbnl_workbook_path.write_bytes(b"some other release")
+    cli.run_setup_check()
+    assert "queue workbook: present, but not the pinned release" in capsys.readouterr().out
 
 
 def test_setup_check_reports_present_pieces_without_an_api_call(monkeypatch, tmp_path, capsys) -> None:
     monkeypatch.setattr(settings, "openai_api_key", "a-key")
     monkeypatch.setattr(settings, "data_dir", tmp_path)
+    settings.lbnl_workbook_path.parent.mkdir(parents=True)
+    settings.lbnl_workbook_path.write_bytes(b"the pinned release")
+    monkeypatch.setattr(
+        settings, "lbnl_workbook_sha256", hashlib.sha256(b"the pinned release").hexdigest()
+    )
+    settings.pdf_raw_dir.mkdir(parents=True)
+    (settings.pdf_raw_dir / "AF1-236.pdf").write_bytes(b"%PDF-1.4")
     panel = tmp_path / "processed" / "queue.duckdb"
     panel.parent.mkdir(parents=True)
     panel.write_text("db")
@@ -48,7 +74,9 @@ def test_setup_check_reports_present_pieces_without_an_api_call(monkeypatch, tmp
     cli.run_setup_check()
     out = capsys.readouterr().out
     assert "openai key: present" in out
+    assert "queue workbook: present, matches the pinned checksum" in out
     assert "queue panel: present, 7666 projects" in out
+    assert "study pdfs: 1 downloaded" in out
     assert "vector store: present, 2 studies embedded" in out
     # the store is opened with no embedding function, so inspecting it makes no api call.
     assert captured["embeddings"] is None

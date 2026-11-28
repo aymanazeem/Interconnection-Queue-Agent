@@ -45,6 +45,7 @@ flowchart TB
 ```
 src/
   config.py         settings, paths, and model prices
+  fetch_queue.py    download the LBNL queue workbook
   ingest_queue.py   build the DuckDB panel
   fetch_pdfs.py     download PJM study PDFs
   ingest_pdfs.py    chunk and embed the PDFs
@@ -63,7 +64,7 @@ Right now three projects have a full extracted cost, all of them withdrawn solar
 
 ## Built with
 
-- Python 3.11 or newer
+- Python 3.11 to 3.14
 - LangChain and LangGraph for the agent and the retrieval plumbing
 - OpenAI for embeddings, cost extraction, and the agent's reasoning
 - DuckDB for the structured queue panel
@@ -72,40 +73,42 @@ Right now three projects have a full extracted cost, all of them withdrawn solar
 
 ## Quickstart
 
-Everything runs locally against a Python virtual environment. First install the dependencies and create your env file.
+Everything runs locally in a Python virtual environment, on Python 3.11 to 3.14. Install the pinned packages, activate the environment and create your env file. Run `make help` to see every step.
 
 ```
-python -m venv .venv
+make install
 source .venv/bin/activate
-pip install -r requirements.txt
 cp .env.example .env
 ```
 
 Open .env and set OPENAI_API_KEY to your own key. DRY_RUN ships as true, so nothing calls the paid API until you set it to false on purpose.
 
-Check your setup before anything else. This makes no API call.
+Check your setup at any point. This makes no API call.
 
 ```
-python -m src.cli setup-check
+make check
 ```
 
-Build the queue panel. Download the LBNL Queued Up workbook once by hand, place it in data/raw/queue, then run this.
+Download the LBNL Queued Up workbook and build the queue panel from it. The download is checked against a pinned checksum, so every build starts from the same data.
 
 ```
-python -m src.ingest_queue --source lbnl --file data/raw/queue/your_workbook.xlsx
+make data
+make panel
 ```
 
-Fetch a small sample of study PDFs, then embed them. The fetch is free. The embed calls the API, so set DRY_RUN to false first.
+To use PJM's live queue instead, through gridstatus, set PJM_API_KEY in .env to a free PJM Data Miner key and run `python -m src.ingest_queue --source gridstatus`.
+
+Fetch a small sample of study PDFs, then embed them. The fetch is free. The embed calls the API, so it needs DRY_RUN=false.
 
 ```
-python -m src.fetch_pdfs
-DRY_RUN=false python -m src.ingest_pdfs --loader pypdf
+make fetch
+make embed DRY_RUN=false
 ```
 
 Extract the cost figures. This reads the top chunks of each study and writes a cost per kW back into the panel.
 
 ```
-DRY_RUN=false python -m src.extract
+make extract DRY_RUN=false
 ```
 
 Ask a question.
@@ -135,13 +138,13 @@ Running this is cheap by design. Nothing calls the paid API until you set DRY_RU
 The test suite runs offline with the model mocked, so it needs no key and no network.
 
 ```
-python -m pytest
+make test
 ```
 
 There is also a small evaluation that runs the real agent against a handful of realistic questions. It prints each answer, whether it passed a check, and the running cost. It is run by hand because it calls the API.
 
 ```
-DRY_RUN=false python -m tests.eval_questions
+make eval DRY_RUN=false
 ```
 
 ## Limitations

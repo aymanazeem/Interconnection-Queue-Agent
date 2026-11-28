@@ -1,20 +1,25 @@
-# exact pins captured from a real install on Python 3.14, so the repo installs unchanged later.
+# exact pins for every package the code imports, tested on Python 3.11 to 3.14.
 # agent and RAG framework
 langchain==1.3.14
+langchain-core==1.7.2
 langgraph==1.2.9
 langchain-openai==1.3.5
 langchain-community==0.4.2
 langchain-chroma==1.1.0
+langchain-text-splitters==1.2.0
 
-# OpenAI client for embeddings and reasoning
+# OpenAI client for embeddings and reasoning, and its token counter
 openai==2.46.0
+tiktoken==0.14.0
 
 # local stores
 chromadb==1.5.9
 duckdb==1.5.4
 
-# queue data source
-gridstatus==0.36.0
+# queue data: the LBNL workbook is read with pandas and openpyxl, the live queue through gridstatus
+pandas==2.3.3
+openpyxl==3.1.5
+gridstatus==0.37.0
 
 # PDF reading
 pymupdf==1.28.0

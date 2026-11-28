@@ -4,8 +4,8 @@ Reads interconnection queue data from one of three sources and writes a single
 projects table to the configured DuckDB path, one row per project. The default
 source is the LBNL Queued Up workbook because it needs no API key and pins a
 reproducible snapshot. The gridstatus source pulls the live PJM queue instead,
-and the fixture source reads the committed sample so the tests run with no
-network.
+and needs a free PJM Data Miner key in PJM_API_KEY. The fixture source reads the
+committed sample so the tests run with no network.
 
 The panel is the only thing the agent's structured tool needs from this stage.
 That tool imports query_projects from here, which is why the query path is read
@@ -217,7 +217,8 @@ def read_gridstatus() -> pd.DataFrame:
     # imported here, only this source needs it and it pulls a heavy dependency tree.
     import gridstatus
 
-    queue = gridstatus.PJM().get_interconnection_queue()
+    # gridstatus falls back to the PJM_API_KEY environment variable when no key is passed.
+    queue = gridstatus.PJM(api_key=settings.pjm_api_key or None).get_interconnection_queue()
     return queue.rename(columns=GRIDSTATUS_COLUMNS)[SOURCE_COLUMNS]
 
 
@@ -228,11 +229,10 @@ def load_source(source: str, file: Path | None) -> pd.DataFrame:
     if source == "gridstatus":
         return read_gridstatus()
     if source == "lbnl":
-        if file is None:
-            raise ValueError(
-                "lbnl source needs --file pointing to the workbook in data/raw/queue"
-            )
-        return read_lbnl(file)
+        path = file or settings.lbnl_workbook_path
+        if not path.exists():
+            raise FileNotFoundError(f"no workbook at {path}, download it with make data")
+        return read_lbnl(path)
     raise ValueError(f"unknown source {source!r}")
 
 
@@ -269,8 +269,7 @@ def query_projects(sql: str) -> list[dict]:
     _reject_if_not_select(sql)
     if not settings.queue_db_path.exists():
         raise FileNotFoundError(
-            f"no panel at {settings.queue_db_path}, build it first with "
-            "python -m src.ingest_queue"
+            f"no panel at {settings.queue_db_path}, build it first with make panel"
         )
     connection = duckdb.connect(str(settings.queue_db_path), read_only=True)
     try:
@@ -311,7 +310,7 @@ def main() -> None:
         "--file",
         type=Path,
         default=None,
-        help="path to the LBNL workbook, required for --source lbnl",
+        help="path to an LBNL workbook, defaults to the pinned download in data/raw/queue",
     )
     args = parser.parse_args()
     build_panel(args.source, args.file)

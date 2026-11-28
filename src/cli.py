@@ -9,7 +9,8 @@ file parses arguments, routes to them, and prints.
 import argparse
 
 from src.agent import Conversation, ask
-from src.config import settings
+from src.config import PLACEHOLDER_API_KEY, settings
+from src.fetch_queue import workbook_is_verified
 from src.ingest_pdfs import existing_queue_ids, get_querying_store, open_store
 from src.ingest_queue import query_projects
 
@@ -21,21 +22,41 @@ EXIT_WORDS = {"exit", "quit"}
 
 def _key_status() -> str:
     """Whether an api key is loaded, without printing the key itself."""
+    if settings.openai_api_key == PLACEHOLDER_API_KEY:
+        return "missing, .env still has the placeholder from .env.example, put your own key there"
     return "present" if settings.openai_api_key else "missing, set OPENAI_API_KEY in .env"
+
+
+def _workbook_status() -> str:
+    """Whether the pinned LBNL workbook is on disk and unaltered."""
+    path = settings.lbnl_workbook_path
+    if not path.exists():
+        return "missing, download it with make data"
+    if not workbook_is_verified(path):
+        return "present, but not the pinned release, download it again with make data"
+    return "present, matches the pinned checksum"
 
 
 def _panel_status() -> str:
     """The panel readiness line, plus how many projects it holds once it exists."""
     if not settings.queue_db_path.exists():
-        return "missing, build it with python -m src.ingest_queue"
+        return "missing, build it with make panel"
     count = query_projects("SELECT count(*) AS n FROM projects")[0]["n"]
     return f"present, {count} projects"
+
+
+def _pdf_status() -> str:
+    """How many study PDFs are on disk."""
+    count = len(list(settings.pdf_raw_dir.glob("*.pdf")))
+    if count == 0:
+        return "none yet, download them with make fetch"
+    return f"{count} downloaded"
 
 
 def _vector_store_status() -> str:
     """The vector store readiness line, plus how many studies are embedded in it."""
     if not (settings.chroma_dir / CHROMA_DB_FILE).exists():
-        return "missing, build it with python -m src.ingest_pdfs"
+        return "missing, build it with make embed"
     studies = existing_queue_ids(open_store(embeddings=None))
     return f"present, {len(studies)} studies embedded"
 
@@ -48,7 +69,9 @@ def run_setup_check() -> None:
     print(f"  chat model: {settings.chat_model}")
     print(f"  extract model: {settings.extract_model}")
     print(f"  embed model: {settings.embed_model}")
+    print(f"  queue workbook: {_workbook_status()}")
     print(f"  queue panel: {_panel_status()}")
+    print(f"  study pdfs: {_pdf_status()}")
     print(f"  vector store: {_vector_store_status()}")
 
 
