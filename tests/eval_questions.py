@@ -13,10 +13,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
+from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 
-from src.agent import ask, build_agent
-from src.config import settings, token_cost
+from src.agent import STEP_LIMIT_REPLY, ask, build_agent
+from src.config import require_key_for_paid_run, settings, token_cost
 from src.ingest_pdfs import get_querying_store
 from src.ingest_queue import query_projects
 
@@ -263,12 +264,22 @@ def _cost(input_tokens: int, output_tokens: int) -> float:
     return token_cost(settings.chat_model, input_tokens, output_tokens)
 
 
-def answer_question(agent: CompiledStateGraph, prompt: str) -> tuple[str, list[str], int, int]:
-    """Run one question and return its answer, the tools it called, and its token counts."""
-    result = agent.invoke({"messages": [HumanMessage(content=prompt)]})
-    messages = result["messages"]
+def answer_question(agent: CompiledStateGraph, prompt: str) -> tuple[str | None, list[str], int, int]:
+    """Run one question and return its answer, the tools it called, and its token counts.
+
+    The run is streamed so the messages so far survive a stop at the step limit. A stopped
+    question has no answer, and the tokens it used still count.
+    """
+    messages: list[BaseMessage] = []
+    try:
+        for state in agent.stream({"messages": [HumanMessage(content=prompt)]}, stream_mode="values"):
+            messages = state["messages"]
+    except GraphRecursionError:
+        answer = None
+    else:
+        answer = messages[-1].text
     input_tokens, output_tokens = _token_usage(messages)
-    return messages[-1].text, _tools_called(messages), input_tokens, output_tokens
+    return answer, _tools_called(messages), input_tokens, output_tokens
 
 
 def run_wiring_pass(questions: list[EvalQuestion]) -> None:
@@ -300,9 +311,10 @@ def run_eval(questions: list[EvalQuestion]) -> None:
         print(f"    tools called, {', '.join(tools) or 'none'}")
         if question.note:
             print(f"    note, {question.note}")
-        print(f"    answer, {answer}")
+        print(f"    answer, {STEP_LIMIT_REPLY if answer is None else answer}")
         for label, check in question.checks:
-            ok = check(answer, tools)
+            # a stopped question has no answer, so even a check that something is absent fails.
+            ok = answer is not None and check(answer, tools)
             passed += int(ok)
             total_checks += 1
             print(f"    [{'pass' if ok else 'FAIL'}] {label}")
@@ -319,7 +331,11 @@ def run_eval(questions: list[EvalQuestion]) -> None:
 
 
 def main() -> None:
-    questions = build_questions()
+    require_key_for_paid_run()
+    try:
+        questions = build_questions()
+    except FileNotFoundError as error:
+        raise SystemExit(f"could not build the questions: {error}") from error
     if settings.dry_run:
         run_wiring_pass(questions)
         return

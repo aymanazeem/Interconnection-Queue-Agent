@@ -17,7 +17,7 @@ from langchain_core.vectorstores import VectorStoreRetriever
 from langchain_openai import OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from src.config import settings, token_cost
+from src.config import require_key_for_paid_run, settings, token_cost
 
 COLLECTION_NAME = "pjm_studies"
 
@@ -148,6 +148,7 @@ def main() -> None:
         help="pdf text loader, pypdf is a fallback for files pymupdf cannot parse",
     )
     args = parser.parse_args()
+    require_key_for_paid_run()
     embed_new_pdfs(rebuild=args.rebuild, use_pypdf=(args.loader == "pypdf"))
 
 

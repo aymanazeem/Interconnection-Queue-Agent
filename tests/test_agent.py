@@ -4,7 +4,14 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
-from src.agent import RECURSION_LIMIT, SYSTEM_PROMPT, Conversation, ask, build_agent
+from src.agent import (
+    RECURSION_LIMIT,
+    STEP_LIMIT_REPLY,
+    SYSTEM_PROMPT,
+    Conversation,
+    ask,
+    build_agent,
+)
 from src.config import settings
 from src.tools import GROUNDING_FINDINGS, MAX_QUERY_ROWS, query_queue, search_studies
 
@@ -70,6 +77,59 @@ class ContextEchoFakeChatModel(BaseChatModel):
         human_turns = [message.content for message in messages if isinstance(message, HumanMessage)]
         reply = AIMessage(content=f"seen {len(human_turns)}: {' | '.join(human_turns)}")
         return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+class LoopingFakeChatModel(BaseChatModel):
+    """Keeps calling query_queue while the latest question says loop, so a run hits the step limit.
+
+    Any other question gets a plain answer, which shows whether a session still works afterwards.
+    """
+
+    @property
+    def _llm_type(self) -> str:
+        return "looping-fake"
+
+    def bind_tools(self, tools, **kwargs) -> "LoopingFakeChatModel":
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        question = next(message.content for message in reversed(messages) if isinstance(message, HumanMessage))
+        if "loop" not in question:
+            reply = AIMessage(content=f"answered {question}")
+        else:
+            call_number = sum(isinstance(message, AIMessage) for message in messages)
+            call = {"name": "query_queue", "args": {"sql": "SELECT 1"}, "id": f"call-{call_number}"}
+            reply = AIMessage(content="", tool_calls=[call])
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+def _use_looping_model(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
+    monkeypatch.setattr("src.agent.ChatOpenAI", lambda **kwargs: LoopingFakeChatModel())
+    monkeypatch.setattr("src.tools.query_projects", lambda sql: [{"n": 1}])
+
+
+def test_a_question_that_hits_the_step_limit_gets_a_plain_reply(monkeypatch) -> None:
+    _use_looping_model(monkeypatch)
+    assert ask("loop forever") == STEP_LIMIT_REPLY
+
+
+def test_a_chat_carries_on_after_a_turn_hits_the_step_limit(monkeypatch) -> None:
+    _use_looping_model(monkeypatch)
+    conversation = Conversation()
+    assert conversation.ask("loop forever") == STEP_LIMIT_REPLY
+    # the stopped turn must not leave an unanswered tool call, which the real model would reject.
+    history = conversation._agent.get_state(conversation._config).values["messages"]
+    assert isinstance(history[-1], ToolMessage)
+    assert conversation.ask("a plain question") == "answered a plain question"
+
+
+def test_query_queue_reports_a_missing_panel_as_text(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    result = query_queue.invoke({"sql": "SELECT count(*) FROM projects"})
+    assert result.startswith("query failed")
+    assert "make panel" in result
 
 
 def test_build_agent_constructs_with_a_fake_key_and_binds_both_tools(monkeypatch) -> None:

@@ -1,6 +1,13 @@
 import pytest
 
-from src.config import PLACEHOLDER_API_KEY, REPO_ROOT, Settings, settings, token_cost
+from src.config import (
+    PLACEHOLDER_API_KEY,
+    REPO_ROOT,
+    Settings,
+    require_key_for_paid_run,
+    settings,
+    token_cost,
+)
 
 # every setting .env.example mentions, cleared so a developer's shell cannot change the result.
 EXAMPLE_ENV_NAMES = [
@@ -84,6 +91,23 @@ def test_a_blank_override_keeps_the_default(monkeypatch, tmp_path) -> None:
     assert loaded.chat_model == Settings(_env_file=None).chat_model
     assert loaded.max_pdfs == 25
     assert loaded.dry_run is True
+
+
+@pytest.mark.parametrize("key", ["", PLACEHOLDER_API_KEY])
+def test_a_paid_run_without_a_real_key_stops_before_it_starts(monkeypatch, key) -> None:
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", key)
+    with pytest.raises(SystemExit, match="no real OpenAI key"):
+        require_key_for_paid_run()
+
+
+def test_a_dry_run_or_a_real_key_may_proceed(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "dry_run", True)
+    monkeypatch.setattr(settings, "openai_api_key", "")
+    require_key_for_paid_run()
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", "a-real-looking-key")
+    require_key_for_paid_run()
 
 
 def test_output_dirs_exist_after_load() -> None:

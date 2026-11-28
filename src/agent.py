@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 
 from src.config import settings
@@ -17,7 +18,15 @@ from src.tools import GROUNDING_FINDINGS, query_queue, search_studies
 
 # a single question must never trigger an unbounded chain of tool calls, this caps the
 # worst case cost. ten steps is generous for a reason, call a tool, read it, answer loop.
+# keep it even: steps alternate model then tools, so a chat turn stopped at the limit ends on a
+# tool reply, and the history stays valid for the next turn. an odd limit leaves a tool call
+# unanswered, which the API rejects on every later turn.
 RECURSION_LIMIT = 10
+
+STEP_LIMIT_REPLY = (
+    f"the agent stopped at its limit of {RECURSION_LIMIT} steps without an answer. "
+    "try a narrower question, for example about one project."
+)
 
 # a chat session runs on one checkpointer thread, so every turn keys onto the same history.
 CHAT_THREAD_ID = "cli-chat"
@@ -100,7 +109,10 @@ def ask(question: str) -> str:
     if settings.dry_run:
         return _dry_run_answer(question)
     agent = build_agent()
-    result = agent.invoke({"messages": [HumanMessage(content=question)]})
+    try:
+        result = agent.invoke({"messages": [HumanMessage(content=question)]})
+    except GraphRecursionError:
+        return STEP_LIMIT_REPLY
     return result["messages"][-1].text
 
 
@@ -122,5 +134,8 @@ class Conversation:
         """Answer one turn, carrying the context of earlier turns in the same session."""
         if self._dry_run:
             return _dry_run_answer(question)
-        result = self._agent.invoke({"messages": [HumanMessage(content=question)]}, self._config)
+        try:
+            result = self._agent.invoke({"messages": [HumanMessage(content=question)]}, self._config)
+        except GraphRecursionError:
+            return STEP_LIMIT_REPLY
         return result["messages"][-1].text

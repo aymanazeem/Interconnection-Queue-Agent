@@ -9,7 +9,7 @@ committed sample so the tests run with no network.
 
 The panel is the only thing the agent's structured tool needs from this stage.
 That tool imports query_projects from here, which is why the query path is read
-only and refuses anything that is not a single select.
+only, cannot reach local files, and refuses anything that is not a single select.
 """
 
 import argparse
@@ -110,6 +110,31 @@ CREATE_PROJECTS_TABLE = """
         queue_age_days INTEGER,
         is_withdrawn BOOLEAN NOT NULL
     )
+"""
+
+# the full extracted record for each study, joinable to projects on queue_id. it is created with
+# the panel, so queries that join it work before the first extraction, and it survives a rebuild.
+CREATE_STUDY_EXTRACTS_TABLE = """
+    CREATE TABLE IF NOT EXISTS study_extracts (
+        queue_id TEXT PRIMARY KEY,
+        studied_mw DOUBLE,
+        poi TEXT,
+        commercial_probability DOUBLE,
+        total_network_upgrade_cost_usd DOUBLE,
+        network_upgrade_share DOUBLE,
+        notes TEXT
+    )
+"""
+
+# a rebuilt panel takes its costs back from the stored extracts, since extract skips projects it
+# has already done. it must give the same ratio as compute_cost_per_kw in src/extract.py: the
+# network upgrade total over the studied megawatts, or over the panel capacity if the study has none.
+RESTORE_COST_PER_KW = """
+    UPDATE projects
+    SET cost_per_kw = study_extracts.total_network_upgrade_cost_usd
+        / (nullif(coalesce(nullif(study_extracts.studied_mw, 0), projects.capacity_mw), 0) * 1000)
+    FROM study_extracts
+    WHERE projects.queue_id = study_extracts.queue_id
 """
 
 # cost_per_kw is filled later by the extraction stage, so it loads as null here.
@@ -247,7 +272,7 @@ def load_source(source: str, file: Path | None) -> pd.DataFrame:
 
 
 def build_projects_table(frame: pd.DataFrame, db_path: Path) -> None:
-    """Write the normalized frame to a fresh projects table, replacing any earlier build."""
+    """Write the normalized frame to a fresh projects table, keeping any costs already extracted."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     connection = duckdb.connect(str(db_path))
     try:
@@ -255,6 +280,8 @@ def build_projects_table(frame: pd.DataFrame, db_path: Path) -> None:
         connection.execute("DROP TABLE IF EXISTS projects")
         connection.execute(CREATE_PROJECTS_TABLE)
         connection.execute(INSERT_PROJECTS, [settings.iso])
+        connection.execute(CREATE_STUDY_EXTRACTS_TABLE)
+        connection.execute(RESTORE_COST_PER_KW)
     finally:
         connection.close()
 
@@ -281,7 +308,11 @@ def query_projects(sql: str) -> list[dict]:
         raise FileNotFoundError(
             f"no panel at {settings.queue_db_path}, build it first with make panel"
         )
-    connection = duckdb.connect(str(settings.queue_db_path), read_only=True)
+    # the agent writes this SQL, and a passage in a study PDF could steer it. with external access
+    # off, DuckDB's file functions such as read_text cannot reach .env or any other local file.
+    connection = duckdb.connect(
+        str(settings.queue_db_path), read_only=True, config={"enable_external_access": False}
+    )
     try:
         cursor = connection.execute(sql)
         columns = [column[0] for column in cursor.description]

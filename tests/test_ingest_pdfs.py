@@ -1,4 +1,5 @@
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from src.ingest_pdfs import (
     estimate_embedding_cost,
     existing_queue_ids,
     load_and_chunk_pdf,
+    main,
     open_store,
 )
 
@@ -88,6 +90,18 @@ def test_rebuild_re_embeds_a_pdf_already_in_the_store(fixture_pdf, monkeypatch) 
     embed_new_pdfs()
     rebuilt = embed_new_pdfs(rebuild=True)
     assert rebuilt["pdfs"] == 1
+
+
+def test_a_paid_embed_without_a_key_stops_before_reading_any_pdf(fixture_pdf, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(sys, "argv", ["ingest_pdfs"])
+
+    def must_not_load(*args, **kwargs):
+        raise AssertionError("no pdf should be read without a key")
+
+    monkeypatch.setattr("src.ingest_pdfs.load_pdf_pages", must_not_load)
+    with pytest.raises(SystemExit, match="no real OpenAI key"):
+        main()
 
 
 def test_existing_queue_ids_reflects_stored_metadata(sandbox) -> None:

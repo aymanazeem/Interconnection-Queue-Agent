@@ -6,6 +6,7 @@ import pytest
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
+from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
 from src.config import settings
@@ -161,12 +162,48 @@ def test_retrieve_chunks_adds_the_capacity_supplement_without_duplicating(tmp_pa
     assert contents == {"cost chunk", "capacity chunk"}
 
 
+def _structured_reply(
+    parsed: StudyExtract | None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    parsing_error: Exception | None = None,
+) -> dict:
+    """What the extraction chain returns with include_raw, the parsed record and the raw reply."""
+    usage = {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+    }
+    raw = AIMessage(content="", usage_metadata=usage)
+    return {"raw": raw, "parsed": parsed, "parsing_error": parsing_error}
+
+
 def test_extract_for_project_overrides_the_model_returned_queue_id() -> None:
     chain = MagicMock()
-    chain.invoke.return_value = StudyExtract(queue_id="wrong-id", studied_mw=100.0)
-    result = extract_for_project(chain, "ac2115", "a prompt")
+    chain.invoke.return_value = _structured_reply(StudyExtract(queue_id="wrong-id", studied_mw=100.0))
+    result, _, _ = extract_for_project(chain, "ac2115", "a prompt")
     assert result.queue_id == "ac2115"
     assert result.studied_mw == 100.0
+
+
+def test_extract_for_project_returns_the_tokens_the_reply_reports() -> None:
+    chain = MagicMock()
+    chain.invoke.return_value = _structured_reply(StudyExtract(studied_mw=100.0), 900, 40)
+    _, input_tokens, output_tokens = extract_for_project(chain, "ac2115", "a prompt")
+    assert (input_tokens, output_tokens) == (900, 40)
+
+
+def test_extract_for_project_skips_a_reply_that_does_not_parse_and_says_why(capsys) -> None:
+    chain = MagicMock()
+    chain.invoke.return_value = _structured_reply(None, 600, 9, ValueError("bad json\nat line 1"))
+    assert extract_for_project(chain, "ac2115", "a prompt") == (None, 600, 9)
+    assert "ac2115: no structured reply, skipped, bad json" in capsys.readouterr().out
+
+
+def test_extract_for_project_returns_no_record_when_the_model_gives_none() -> None:
+    chain = MagicMock()
+    chain.invoke.return_value = _structured_reply(None, 700, 5)
+    assert extract_for_project(chain, "ac2115", "a prompt") == (None, 700, 5)
 
 
 def test_write_extract_updates_the_panel_cost_per_kw(panel) -> None:
@@ -226,7 +263,7 @@ def test_extract_all_writes_the_panel_back_through_the_run_path_with_a_mocked_ll
 
     fixed = StudyExtract(studied_mw=100.0, total_network_upgrade_cost_usd=2_000_000.0)
     chain = MagicMock()
-    chain.invoke.return_value = fixed
+    chain.invoke.return_value = _structured_reply(fixed, 1_234, 56)
     chat = MagicMock()
     chat.with_structured_output.return_value = chain
     monkeypatch.setattr("src.extract.ChatOpenAI", lambda **kwargs: chat)
@@ -236,9 +273,52 @@ def test_extract_all_writes_the_panel_back_through_the_run_path_with_a_mocked_ll
 
     summary = extract_all()
     assert summary["projects"] == 1
+    # the reported tokens are the ones the reply measured, not an estimate from the prompt.
+    assert summary["input_tokens"] == 1_234
+    chat.with_structured_output.assert_called_once_with(StudyExtract, include_raw=True)
 
     rows = query_projects("SELECT cost_per_kw FROM projects WHERE queue_id = 'ac2115'")
     assert rows[0]["cost_per_kw"] == pytest.approx(20.0)
+
+
+@pytest.mark.parametrize("parsing_error", [None, ValueError("bad json")])
+def test_a_project_with_no_structured_reply_stays_pending(
+    store_with_chunks, monkeypatch, parsing_error
+) -> None:
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
+    chain = MagicMock()
+    chain.invoke.return_value = _structured_reply(None, 800, 3, parsing_error)
+    chat = MagicMock()
+    chat.with_structured_output.return_value = chain
+    monkeypatch.setattr("src.extract.ChatOpenAI", lambda **kwargs: chat)
+    monkeypatch.setattr(
+        "src.extract.OpenAIEmbeddings", lambda **kwargs: DeterministicFakeEmbedding(size=16)
+    )
+
+    summary = extract_all()
+    assert summary["projects"] == 0
+    assert summary["input_tokens"] == 800
+    assert already_extracted_queue_ids() == set()
+
+
+def test_rebuilding_the_panel_keeps_the_extracted_costs(panel) -> None:
+    # one study states its megawatts, one omits them and one gives zero, and the last two fall
+    # back to the panel capacity.
+    write_extract(
+        StudyExtract(queue_id="ac2115", studied_mw=120.0, total_network_upgrade_cost_usd=1_500_000.0)
+    )
+    write_extract(StudyExtract(queue_id="z002", total_network_upgrade_cost_usd=3_000_000.0))
+    write_extract(
+        StudyExtract(queue_id="z003", studied_mw=0.0, total_network_upgrade_cost_usd=1_000_000.0)
+    )
+    sql = "SELECT queue_id, cost_per_kw FROM projects WHERE cost_per_kw IS NOT NULL ORDER BY queue_id"
+    before = query_projects(sql)
+
+    build_projects_table(normalize_frame(read_fixture()), settings.queue_db_path)
+
+    assert len(before) == 3
+    assert query_projects(sql) == before
 
 
 def test_rebuild_reprocesses_a_project_that_already_has_a_stored_extract(

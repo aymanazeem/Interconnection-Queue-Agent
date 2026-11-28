@@ -151,3 +151,15 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def require_key_for_paid_run() -> None:
+    """Exit before a paid step starts if DRY_RUN is false and no real OpenAI key is loaded.
+
+    Without this a run with no key fails only at its first API call, which for the embed step
+    comes after several minutes of reading PDFs.
+    """
+    if not settings.dry_run and settings.openai_api_key in ("", PLACEHOLDER_API_KEY):
+        raise SystemExit(
+            "DRY_RUN is false but there is no real OpenAI key, put your own key in OPENAI_API_KEY in .env"
+        )
