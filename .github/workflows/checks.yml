@@ -22,8 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest and newest Python versions the project supports.
-        python-version: ["3.11", "3.14"]
+        # The oldest and newest Python versions that every pinned package installs on.
+        python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v7
         with:
