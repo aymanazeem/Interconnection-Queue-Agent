@@ -1,6 +1,7 @@
 import shutil
 import sys
 
+import duckdb
 import gridstatus
 import openpyxl
 import pandas as pd
@@ -64,6 +65,26 @@ def test_projects_schema_matches_contract(panel) -> None:
     )
     schema = [(row["column_name"], row["data_type"]) for row in rows]
     assert schema == EXPECTED_SCHEMA
+
+
+def test_a_new_panel_has_an_empty_study_extracts_table(panel) -> None:
+    # queries that join study_extracts, such as the eval's, work before the first extraction.
+    assert query_projects("SELECT count(*) AS n FROM study_extracts")[0]["n"] == 0
+
+
+def test_panel_queries_cannot_read_local_files(panel, tmp_path) -> None:
+    secret = tmp_path / "secret.env"
+    secret.write_text("OPENAI_API_KEY=sk-not-for-the-agent\n")
+    table = tmp_path / "secret.csv"
+    table.write_text("key\nsk-not-for-the-agent\n")
+    for sql in (
+        f"SELECT * FROM read_text('{secret}')",
+        f"SELECT * FROM read_csv('{secret}')",
+        # a quoted path with a known extension is read as a file.
+        f"SELECT * FROM '{table}'",
+    ):
+        with pytest.raises(duckdb.PermissionException):
+            query_projects(sql)
 
 
 def test_status_normalization_maps_in_service_to_operational(panel) -> None:

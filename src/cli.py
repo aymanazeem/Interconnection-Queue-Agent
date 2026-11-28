@@ -9,7 +9,7 @@ file parses arguments, routes to them, and prints.
 import argparse
 
 from src.agent import Conversation, ask
-from src.config import PLACEHOLDER_API_KEY, settings
+from src.config import PLACEHOLDER_API_KEY, require_key_for_paid_run, settings
 from src.fetch_queue import workbook_is_verified
 from src.ingest_pdfs import existing_queue_ids, get_querying_store, open_store
 from src.ingest_queue import query_projects
@@ -77,11 +77,16 @@ def run_setup_check() -> None:
 
 def run_ask(question: str) -> None:
     """Answer one question and print it."""
+    require_key_for_paid_run()
+    if not settings.dry_run:
+        # build the chroma client on the main thread before the agent uses it from worker threads.
+        get_querying_store()
     print(ask(question))
 
 
 def run_chat() -> None:
     """Open a read eval print loop that carries context until the user exits."""
+    require_key_for_paid_run()
     if settings.dry_run:
         print("dry run, answers are canned and no api call is made. set DRY_RUN=false for real answers.")
     else:
@@ -108,7 +113,7 @@ def main() -> None:
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("setup-check", help="check the key, models, and data before asking anything")
     ask_parser = subparsers.add_parser("ask", help="answer one question and exit")
-    ask_parser.add_argument("question", help="the question to ask, in plain english")
+    ask_parser.add_argument("question", help="the question to ask, in plain English")
     subparsers.add_parser("chat", help="ask several questions in one session, carrying context")
 
     args = parser.parse_args()

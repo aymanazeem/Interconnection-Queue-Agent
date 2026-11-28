@@ -1,5 +1,7 @@
 import hashlib
 
+import pytest
+
 import src.cli as cli
 from src.config import PLACEHOLDER_API_KEY, settings
 
@@ -86,6 +88,33 @@ def test_ask_prints_the_agent_answer(monkeypatch, capsys) -> None:
     monkeypatch.setattr("src.cli.ask", lambda question: f"answer to {question}")
     cli.run_ask("how many solar projects")
     assert "answer to how many solar projects" in capsys.readouterr().out
+
+
+def test_a_paid_ask_builds_the_store_before_the_agent_runs(monkeypatch, capsys) -> None:
+    # the agent runs its tools on worker threads, so the chroma client must exist beforehand.
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", "a-key")
+    calls = []
+    monkeypatch.setattr("src.cli.get_querying_store", lambda: calls.append("store"))
+    monkeypatch.setattr("src.cli.ask", lambda question: calls.append("ask") or "an answer")
+    cli.run_ask("how many solar projects")
+    assert calls == ["store", "ask"]
+
+
+def test_a_paid_ask_or_chat_without_a_key_exits_before_doing_anything(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", PLACEHOLDER_API_KEY)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("nothing should run without a key")
+
+    monkeypatch.setattr("src.cli.get_querying_store", must_not_run)
+    monkeypatch.setattr("src.cli.ask", must_not_run)
+    monkeypatch.setattr("src.cli.Conversation", must_not_run)
+    with pytest.raises(SystemExit, match="no OpenAI key"):
+        cli.run_ask("how many solar projects")
+    with pytest.raises(SystemExit, match="no OpenAI key"):
+        cli.run_chat()
 
 
 def test_ask_in_dry_run_prints_the_canned_reply(monkeypatch, capsys) -> None:

@@ -35,8 +35,9 @@ There is one main table, projects, with these columns:
   capacity_mw (double),
   fuel_type (text),
   status (text),
-  request_date (date),
-  in_service_date (date),
+  request_date (date, when the project entered the queue),
+  in_service_date (date, the proposed online date from the interconnection request, which the
+    developer can revise; it is not the date the project actually began operating),
   county (text),
   state (text),
   poi (text, the point of interconnection),
@@ -116,8 +117,8 @@ def query_queue(sql: str) -> str:
     """Return rows for a read only SELECT against the panel, capped and formatted as text."""
     try:
         rows = query_projects(sql)
-    except (ValueError, duckdb.Error) as error:
-        # the model wrote this SQL, so hand the failure back for it to correct and retry.
+    except (ValueError, FileNotFoundError, duckdb.Error) as error:
+        # hand the failure back as text, so the model can correct its SQL or report a missing panel.
         return f"query failed, {error}"
     return _format_rows(rows)
 
