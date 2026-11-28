@@ -15,6 +15,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # repo root sits one level above this file.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+# the key .env.example ships with, so a copied but unedited .env counts as having no key.
+PLACEHOLDER_API_KEY = "sk-your-key-here"
+
 # openai list prices in dollars per million tokens, keyed by model so a model swap picks up the
 # right price with no change in the calling code. the embedding model bills input only.
 MODEL_PRICES: dict[str, dict[str, float]] = {
@@ -39,22 +42,36 @@ def token_cost(model: str, input_tokens: int, output_tokens: int) -> float:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # anchored at the repo root, so a command run from another directory reads the same file.
+        env_file=REPO_ROOT / ".env",
         env_file_encoding="utf-8",
+        # an override left blank keeps the default rather than setting an empty value.
+        env_ignore_empty=True,
         extra="ignore",
     )
 
-    # empty by default so config loads without a key. modules that spend money check it first.
+    # empty by default so config loads without a key. the setup check reports whether one is set.
     openai_api_key: str = ""
+    # a free PJM Data Miner key, needed only by the gridstatus source.
+    pjm_api_key: str = ""
 
     # the env names carry an OPENAI_ prefix, the public attributes stay short.
-    chat_model: str = Field(default="gpt-4.1", validation_alias="OPENAI_CHAT_MODEL")
+    chat_model: str = Field(default="gpt-4.1-mini", validation_alias="OPENAI_CHAT_MODEL")
     extract_model: str = Field(default="gpt-4.1-nano", validation_alias="OPENAI_EXTRACT_MODEL")
     embed_model: str = Field(default="text-embedding-3-small", validation_alias="OPENAI_EMBED_MODEL")
 
     # one ISO keeps the first build tight. the queue panel and the study PDFs both come
     # from PJM, so the structured and document tools line up on the same projects.
     iso: str = "PJM"
+
+    # the panel source, Berkeley Lab's Queued Up 2026 workbook with data through the end of 2025,
+    # licensed CC BY 4.0 with credit to Lawrence Berkeley National Laboratory and GridTracker.
+    # the checksum pins this exact release, so every build starts from the same data.
+    lbnl_workbook_url: str = (
+        "https://eta-publications.lbl.gov/sites/default/files/2026-05/"
+        "lbnl_ix_queue_data_file_thru2025.xlsx"
+    )
+    lbnl_workbook_sha256: str = "794582d3281c6a305e9615fcfec3fae9dc85be2165216d33760b677e976a08b6"
 
     # cost caps. dry_run true means no paid call runs until it is flipped on a small sample.
     max_pdfs: int = 25
@@ -89,6 +106,11 @@ class Settings(BaseSettings):
     @property
     def queue_raw_dir(self) -> Path:
         return self.raw_dir / "queue"
+
+    @property
+    def lbnl_workbook_path(self) -> Path:
+        # named after the file in the url, so a newly pinned release keeps its own name.
+        return self.queue_raw_dir / self.lbnl_workbook_url.rsplit("/", 1)[-1]
 
     @property
     def pdf_raw_dir(self) -> Path:

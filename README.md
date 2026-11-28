@@ -20,7 +20,7 @@ Lawrence Berkeley National Laboratory reads those PDFs by hand to pull out the c
 
 The system has two halves. The first half builds the data. The second half answers questions.
 
-Building the data runs in four steps. First, ingest_queue reads the queue data and writes one clean table to DuckDB, one row per project. Then fetch_pdfs reads the project list from the panel and downloads the PJM study report PDF for each project that has one. Then ingest_pdfs splits every PDF into chunks and embeds them into a Chroma vector store. Finally extract sends the most relevant chunks of each study to a language model, which pulls out the cost figures. Those figures become a cost per kW and are written back onto the project row in DuckDB.
+Building the data runs in five steps. First, fetch_queue downloads the queue workbook from Lawrence Berkeley National Laboratory (LBNL). Then ingest_queue reads the queue data and writes one clean table to DuckDB, one row per project. Then fetch_pdfs reads the project list from the panel and downloads the PJM study report PDF for each project that has one. Then ingest_pdfs splits every PDF into chunks and embeds them into a Chroma vector store. Finally extract sends the most relevant chunks of each study to a language model, which pulls out the cost figures. Those figures become a cost per kW and are written back onto the project row in DuckDB.
 
 Answering a question uses an agent with two tools. query_queue runs read only SQL against the DuckDB panel, so the agent can find projects and their numbers. search_studies pulls the most relevant passages from the study reports, so the agent can explain why a cost is high and what upgrades drive it. The agent decides which tools to call, reads the results, and writes the answer.
 
@@ -45,6 +45,7 @@ flowchart TB
 ```
 src/
   config.py         settings, paths, and model prices
+  fetch_queue.py    download the LBNL queue workbook
   ingest_queue.py   build the DuckDB panel
   fetch_pdfs.py     download PJM study PDFs
   ingest_pdfs.py    chunk and embed the PDFs
@@ -52,7 +53,7 @@ src/
   tools.py          the two agent tools
   agent.py          the LangGraph agent
   cli.py            the command line entry point
-tests/              offline tests, plus the by hand evaluation
+tests/              offline tests, the fixture builder and the by hand evaluation
 ```
 
 ## The data
@@ -63,7 +64,7 @@ Right now three projects have a full extracted cost, all of them withdrawn solar
 
 ## Built with
 
-- Python 3.11 or newer
+- Python 3.11 to 3.14
 - LangChain and LangGraph for the agent and the retrieval plumbing
 - OpenAI for embeddings, cost extraction, and the agent's reasoning
 - DuckDB for the structured queue panel
@@ -72,52 +73,54 @@ Right now three projects have a full extracted cost, all of them withdrawn solar
 
 ## Quickstart
 
-Everything runs locally against a Python virtual environment. First install the dependencies and create your env file.
+Everything runs locally in a Python virtual environment, on Python 3.11 to 3.14. Install the pinned packages, activate the environment and create your env file. Run `make help` to see every step.
 
 ```
-python -m venv .venv
+make install
 source .venv/bin/activate
-pip install -r requirements.txt
 cp .env.example .env
 ```
 
 Open .env and set OPENAI_API_KEY to your own key. DRY_RUN ships as true, so nothing calls the paid API until you set it to false on purpose.
 
-Check your setup before anything else. This makes no API call.
+Check your setup at any point. This makes no API call.
 
 ```
-python -m src.cli setup-check
+make check
 ```
 
-Build the queue panel. Download the LBNL Queued Up workbook once by hand, place it in data/raw/queue, then run this.
+Download the LBNL Queued Up workbook and build the queue panel from it. The download is checked against a pinned checksum, a fingerprint of the exact file, so every build starts from the same data.
 
 ```
-python -m src.ingest_queue --source lbnl --file data/raw/queue/your_workbook.xlsx
+make data
+make panel
 ```
 
-Fetch a small sample of study PDFs, then embed them. The fetch is free. The embed calls the API, so set DRY_RUN to false first.
+To use PJM's live queue instead, through gridstatus, set PJM_API_KEY in .env to a free PJM Data Miner key and run `python -m src.ingest_queue --source gridstatus`.
+
+Fetch a small sample of study PDFs, then embed them. The fetch is free. The embed calls the API, so it needs DRY_RUN=false. Reading the default 25 PDFs takes about ten minutes.
 
 ```
-python -m src.fetch_pdfs
-DRY_RUN=false python -m src.ingest_pdfs --loader pypdf
+make fetch
+make embed DRY_RUN=false
 ```
 
 Extract the cost figures. This reads the top chunks of each study and writes a cost per kW back into the panel.
 
 ```
-DRY_RUN=false python -m src.extract
+make extract DRY_RUN=false
 ```
 
-Ask a question.
+Ask a question. Like the steps above, this only calls the API with DRY_RUN=false, and gives a canned reply otherwise.
 
 ```
-python -m src.cli ask "which projects have the highest network upgrade cost per kW and why"
+DRY_RUN=false python -m src.cli ask "which projects have the highest network upgrade cost per kW and why"
 ```
 
 For a running conversation that keeps context across turns, use chat instead.
 
 ```
-python -m src.cli chat
+DRY_RUN=false python -m src.cli chat
 ```
 
 ## Example
@@ -135,13 +138,13 @@ Running this is cheap by design. Nothing calls the paid API until you set DRY_RU
 The test suite runs offline with the model mocked, so it needs no key and no network.
 
 ```
-python -m pytest
+make test
 ```
 
 There is also a small evaluation that runs the real agent against a handful of realistic questions. It prints each answer, whether it passed a check, and the running cost. It is run by hand because it calls the API.
 
 ```
-DRY_RUN=false python -m tests.eval_questions
+make eval DRY_RUN=false
 ```
 
 ## Limitations
@@ -160,5 +163,6 @@ DRY_RUN=false python -m tests.eval_questions
 ## References
 
 - LBNL Queued Up dataset and interconnection cost series, https://emp.lbl.gov/queues
+- The queue panel is built from the Queued Up: 2026 Edition data file, with queues as of the end of 2025, by Lawrence Berkeley National Laboratory and GridTracker, licensed CC BY 4.0, https://emp.lbl.gov/publications/queued-2026-edition-characteristics
 - US Department of Energy i2X program
 - Gorman et al., grid connection barriers, Joule 2024
