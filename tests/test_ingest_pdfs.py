@@ -100,7 +100,7 @@ def test_a_paid_embed_without_a_key_stops_before_reading_any_pdf(fixture_pdf, mo
         raise AssertionError("no pdf should be read without a key")
 
     monkeypatch.setattr("src.ingest_pdfs.load_pdf_pages", must_not_load)
-    with pytest.raises(SystemExit, match="no OpenAI key"):
+    with pytest.raises(SystemExit, match="no real OpenAI key"):
         main()
 
 

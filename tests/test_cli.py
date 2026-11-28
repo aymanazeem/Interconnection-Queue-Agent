@@ -111,9 +111,9 @@ def test_a_paid_ask_or_chat_without_a_key_exits_before_doing_anything(monkeypatc
     monkeypatch.setattr("src.cli.get_querying_store", must_not_run)
     monkeypatch.setattr("src.cli.ask", must_not_run)
     monkeypatch.setattr("src.cli.Conversation", must_not_run)
-    with pytest.raises(SystemExit, match="no OpenAI key"):
+    with pytest.raises(SystemExit, match="no real OpenAI key"):
         cli.run_ask("how many solar projects")
-    with pytest.raises(SystemExit, match="no OpenAI key"):
+    with pytest.raises(SystemExit, match="no real OpenAI key"):
         cli.run_chat()
 
 

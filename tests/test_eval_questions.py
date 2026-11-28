@@ -51,12 +51,32 @@ def test_the_eval_without_a_panel_exits_with_a_plain_message(tmp_path, monkeypat
         eval_questions.main()
 
 
-def test_a_question_stopped_at_the_step_limit_still_counts_its_tokens(monkeypatch) -> None:
+@pytest.fixture
+def looping_agent(monkeypatch):
     monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
     monkeypatch.setattr("src.agent.ChatOpenAI", lambda **kwargs: MeteredLoopingModel())
     monkeypatch.setattr("src.tools.query_projects", lambda sql: [{"n": 1}])
+    monkeypatch.setattr(eval_questions, "get_querying_store", lambda: None)
+
+
+def test_a_question_stopped_at_the_step_limit_still_counts_its_tokens(looping_agent) -> None:
     answer, tools, input_tokens, output_tokens = eval_questions.answer_question(build_agent(), "loop")
-    assert answer == STEP_LIMIT_REPLY
+    assert answer is None
     assert tools and set(tools) == {"query_queue"}
     # five model replies ran before the stop, each reporting 100 in and 10 out.
     assert (input_tokens, output_tokens) == (500, 50)
+
+
+def test_a_question_stopped_at_the_step_limit_fails_every_check(looping_agent, capsys) -> None:
+    question = eval_questions.EvalQuestion(
+        prompt="loop",
+        checks=[
+            ("used the structured tool", eval_questions._used_tool("query_queue")),
+            ("stays out of the study reports", eval_questions._did_not_use_tool("search_studies")),
+            ("frames risk without certainty", eval_questions._avoids_certainty()),
+        ],
+    )
+    eval_questions.run_eval([question])
+    output = capsys.readouterr().out
+    assert STEP_LIMIT_REPLY in output
+    assert "checks passed 0 of 3" in output

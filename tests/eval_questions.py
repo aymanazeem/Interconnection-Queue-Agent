@@ -264,19 +264,20 @@ def _cost(input_tokens: int, output_tokens: int) -> float:
     return token_cost(settings.chat_model, input_tokens, output_tokens)
 
 
-def answer_question(agent: CompiledStateGraph, prompt: str) -> tuple[str, list[str], int, int]:
+def answer_question(agent: CompiledStateGraph, prompt: str) -> tuple[str | None, list[str], int, int]:
     """Run one question and return its answer, the tools it called, and its token counts.
 
     The run is streamed so the messages so far survive a stop at the step limit. A stopped
-    question is answered with the step limit reply, and the tokens it used still count.
+    question has no answer, and the tokens it used still count.
     """
     messages: list[BaseMessage] = []
     try:
         for state in agent.stream({"messages": [HumanMessage(content=prompt)]}, stream_mode="values"):
             messages = state["messages"]
-        answer = messages[-1].text
     except GraphRecursionError:
-        answer = STEP_LIMIT_REPLY
+        answer = None
+    else:
+        answer = messages[-1].text
     input_tokens, output_tokens = _token_usage(messages)
     return answer, _tools_called(messages), input_tokens, output_tokens
 
@@ -310,9 +311,10 @@ def run_eval(questions: list[EvalQuestion]) -> None:
         print(f"    tools called, {', '.join(tools) or 'none'}")
         if question.note:
             print(f"    note, {question.note}")
-        print(f"    answer, {answer}")
+        print(f"    answer, {STEP_LIMIT_REPLY if answer is None else answer}")
         for label, check in question.checks:
-            ok = check(answer, tools)
+            # a stopped question has no answer, so even a check that something is absent fails.
+            ok = answer is not None and check(answer, tools)
             passed += int(ok)
             total_checks += 1
             print(f"    [{'pass' if ok else 'FAIL'}] {label}")

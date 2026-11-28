@@ -97,7 +97,7 @@ def test_a_blank_override_keeps_the_default(monkeypatch, tmp_path) -> None:
 def test_a_paid_run_without_a_real_key_stops_before_it_starts(monkeypatch, key) -> None:
     monkeypatch.setattr(settings, "dry_run", False)
     monkeypatch.setattr(settings, "openai_api_key", key)
-    with pytest.raises(SystemExit, match="no OpenAI key"):
+    with pytest.raises(SystemExit, match="no real OpenAI key"):
         require_key_for_paid_run()
 
 

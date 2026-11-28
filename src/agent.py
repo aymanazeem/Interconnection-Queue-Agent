@@ -18,6 +18,9 @@ from src.tools import GROUNDING_FINDINGS, query_queue, search_studies
 
 # a single question must never trigger an unbounded chain of tool calls, this caps the
 # worst case cost. ten steps is generous for a reason, call a tool, read it, answer loop.
+# keep it even: steps alternate model then tools, so a chat turn stopped at the limit ends on a
+# tool reply, and the history stays valid for the next turn. an odd limit leaves a tool call
+# unanswered, which the API rejects on every later turn.
 RECURSION_LIMIT = 10
 
 STEP_LIMIT_REPLY = (
@@ -134,7 +137,5 @@ class Conversation:
         try:
             result = self._agent.invoke({"messages": [HumanMessage(content=question)]}, self._config)
         except GraphRecursionError:
-            # steps alternate model then tools and the limit is even, so a stopped turn's history
-            # ends on a tool reply rather than an unanswered tool call, and the next turn can follow.
             return STEP_LIMIT_REPLY
         return result["messages"][-1].text

@@ -36,8 +36,8 @@ There is one main table, projects, with these columns:
   fuel_type (text),
   status (text),
   request_date (date, when the project entered the queue),
-  in_service_date (date, the proposed online date from the interconnection request, which the
-    developer can revise; it is not the date the project actually began operating),
+  in_service_date (date, the proposed online date from the interconnection request, which can be
+    revised during the interconnection process; it is not the date the project began operating),
   county (text),
   state (text),
   poi (text, the point of interconnection),

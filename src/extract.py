@@ -199,16 +199,16 @@ def extract_for_project(
     """Run the structured output chain and return the record with the tokens the call used.
 
     The chain is built with include_raw, so the reply's usage metadata gives the real token
-    counts. The record is None when the model returned no structured reply. The known queue id
-    wins over whatever the model guesses.
+    counts. The record is None, and the reason is printed, when the reply holds no record that
+    fits the schema, for example a refusal. The known queue id wins over whatever the model guesses.
     """
     result = chain.invoke(prompt)
-    if result["parsing_error"] is not None:
-        raise result["parsing_error"]
     usage = result["raw"].usage_metadata or {}
     input_tokens = usage.get("input_tokens", 0)
     output_tokens = usage.get("output_tokens", 0)
     if result["parsed"] is None:
+        reason = str(result["parsing_error"] or "the reply held no record").partition("\n")[0]
+        print(f"{queue_id}: no structured reply, skipped, {reason}")
         return None, input_tokens, output_tokens
     extract = result["parsed"].model_copy(update={"queue_id": queue_id})
     return extract, input_tokens, output_tokens
@@ -341,7 +341,6 @@ def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
         output_tokens += call_output
         if extract is None:
             # nothing is stored, so the project stays pending for the next run.
-            print(f"{queue_id}: no structured reply, skipped")
             continue
         cost_per_kw = write_extract(extract)
         extracted += 1

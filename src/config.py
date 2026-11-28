@@ -161,5 +161,5 @@ def require_key_for_paid_run() -> None:
     """
     if not settings.dry_run and settings.openai_api_key in ("", PLACEHOLDER_API_KEY):
         raise SystemExit(
-            "DRY_RUN is false but no OpenAI key is set. Put your own key in OPENAI_API_KEY in .env."
+            "DRY_RUN is false but there is no real OpenAI key, put your own key in OPENAI_API_KEY in .env"
         )
