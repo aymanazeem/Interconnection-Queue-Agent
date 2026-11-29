@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 
-from src.config import REASONING_EFFORT, settings
+from src.config import REASONING_EFFORT, SERVICE_TIER, settings
 from src.tools import GROUNDING_FINDINGS, query_queue, search_studies
 
 # a single question must never trigger an unbounded chain of tool calls, this caps the
@@ -86,6 +86,7 @@ def build_agent(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
         api_key=settings.openai_api_key,
         temperature=0,
         reasoning_effort=REASONING_EFFORT,
+        service_tier=SERVICE_TIER,
     )
     agent = create_agent(model, AGENT_TOOLS, system_prompt=SYSTEM_PROMPT, checkpointer=checkpointer)
     agent = agent.with_config({"recursion_limit": RECURSION_LIMIT})

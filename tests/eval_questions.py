@@ -18,7 +18,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 
 from src.agent import STEP_LIMIT_REPLY, ask, build_agent
-from src.config import require_key_for_paid_run, settings, usage_cost
+from src.config import require_key_for_paid_run, require_price, settings, usage_cost
 from src.ingest_pdfs import get_querying_store
 from src.ingest_queue import query_projects
 
@@ -292,6 +292,7 @@ def run_wiring_pass(questions: list[EvalQuestion]) -> None:
 
 def run_eval(questions: list[EvalQuestion]) -> None:
     """Ask each question for real, run its checks, and report token use and cost as they add up."""
+    require_price(settings.chat_model)
     agent = build_agent()
     # build the vector client on the main thread, the agent calls search_studies from worker threads
     # where creating the native chroma client fresh has proven flaky.

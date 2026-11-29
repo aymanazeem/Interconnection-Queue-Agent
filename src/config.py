@@ -36,6 +36,10 @@ MODEL_PRICES: dict[str, dict[str, float]] = {
 # chat model has to do both with reasoning off, as gpt-6-sol does.
 REASONING_EFFORT = "none"
 
+# standard processing, the tier MODEL_PRICES lists. a request that leaves it unset gets the tier
+# set in the openai project's settings, and a faster or cheaper tier is billed at other prices.
+SERVICE_TIER = "default"
+
 
 def token_cost(
     model: str,
@@ -64,6 +68,11 @@ def token_cost(
         + cache_write_tokens * price.get("cache_write", price["input"])
         + output_tokens * price["output"]
     ) / 1_000_000
+
+
+def require_price(model: str) -> None:
+    """Raise before the first paid call if the model has no listed price, as token_cost would after it."""
+    token_cost(model, 0, 0)
 
 
 def usage_cost(model: str, usage: UsageMetadata | None) -> float:

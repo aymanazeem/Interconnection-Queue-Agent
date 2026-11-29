@@ -9,7 +9,8 @@ class StubOpenAI:
     """Answers every request with one fixed chat completion and keeps each request's path and body.
 
     Pass http_client to ChatOpenAI and its requests go here instead of over the network. Each reply
-    reports 50 input tokens, 40 of them written to the prompt cache, and 5 output tokens.
+    reports 50 input tokens, 10 of them read from the prompt cache and 30 written to it, and 5
+    output tokens.
     """
 
     def __init__(self, content: str) -> None:
@@ -40,7 +41,7 @@ class StubOpenAI:
                     "prompt_tokens": 50,
                     "completion_tokens": 5,
                     "total_tokens": 55,
-                    "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 40},
+                    "prompt_tokens_details": {"cached_tokens": 10, "cache_write_tokens": 30},
                 },
             },
         )

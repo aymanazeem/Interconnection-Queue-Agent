@@ -130,8 +130,9 @@ def test_token_cost_reads_the_price_from_the_model_table() -> None:
 
 
 def test_token_cost_bills_cache_reads_and_writes_at_their_own_rates() -> None:
-    # openai's worked example: 12,000 input tokens, 4,000 read from the cache and 7,000 written to
-    # it, so 1,000 are plain input. gpt-6-luna reads at $0.01 and writes at $0.125 a million.
+    # the token counts of openai's worked example, with every write at the default 30 minute
+    # lifetime: 12,000 input tokens, 4,000 read from the cache and 7,000 written to it, so 1,000
+    # are plain input. gpt-6-luna reads at $0.01 and writes at $0.125 a million.
     cost = token_cost("gpt-6-luna", 12_000, 0, cache_read_tokens=4_000, cache_write_tokens=7_000)
     assert cost == pytest.approx((1_000 * 0.10 + 4_000 * 0.01 + 7_000 * 0.125) / 1_000_000)
 
@@ -143,8 +144,8 @@ def test_usage_cost_reads_the_cache_counts_from_langchain_usage_metadata() -> No
         total_tokens=12_100,
         input_token_details=InputTokenDetails(cache_read=4_000, cache_creation=7_000),
     )
-    expected = token_cost("gpt-6-luna", 12_000, 100, cache_read_tokens=4_000, cache_write_tokens=7_000)
-    assert usage_cost("gpt-6-luna", usage) == pytest.approx(expected)
+    # $0.0001 plain input, $0.00004 cache reads, $0.000875 cache writes and $0.00005 output.
+    assert usage_cost("gpt-6-luna", usage) == pytest.approx(0.001065)
     assert usage_cost("gpt-6-luna", None) == 0.0
 
 

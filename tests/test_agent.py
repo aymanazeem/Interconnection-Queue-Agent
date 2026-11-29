@@ -342,4 +342,5 @@ def test_the_agent_asks_with_reasoning_off_and_both_tools_on_chat_completions(mo
     assert len(stub.paths) == 1 and stub.paths[0].endswith("/chat/completions")
     body = stub.bodies[0]
     assert (body["reasoning_effort"], body["temperature"]) == ("none", 0)
+    assert body["service_tier"] == "default"
     assert {tool["function"]["name"] for tool in body["tools"]} == {"query_queue", "search_studies"}

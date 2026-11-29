@@ -304,15 +304,38 @@ def test_extraction_asks_with_reasoning_off_for_a_reply_in_the_schema(
 
     summary = extract_all()
     assert summary["projects"] == 1
-    # the stub reports 50 input tokens, 40 of them written to the prompt cache, and 5 output tokens.
+    # the stub reports 50 input tokens, 10 read from the prompt cache and 30 written to it, so 10
+    # are plain input, plus 5 output tokens.
     assert summary["input_tokens"] == 50
-    assert summary["cost"] == pytest.approx((10 * 0.10 + 40 * 0.125 + 5 * 0.50) / 1_000_000)
+    assert summary["cost"] == pytest.approx(
+        (10 * 0.10 + 10 * 0.01 + 30 * 0.125 + 5 * 0.50) / 1_000_000
+    )
     assert len(stub.paths) == 1 and stub.paths[0].endswith("/chat/completions")
     body = stub.bodies[0]
     assert (body["reasoning_effort"], body["temperature"]) == ("none", 0)
+    assert body["service_tier"] == "default"
     assert body["response_format"]["type"] == "json_schema"
     rows = query_projects("SELECT cost_per_kw FROM projects WHERE queue_id = 'ac2115'")
     assert rows[0]["cost_per_kw"] == pytest.approx(20.0)
+
+
+def test_a_paid_extraction_with_an_unpriced_model_stops_before_any_request(
+    store_with_chunks, monkeypatch
+) -> None:
+    stub = StubOpenAI("{}")
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
+    monkeypatch.setattr(settings, "extract_model", "some-unlisted-model")
+    monkeypatch.setattr(
+        "src.extract.ChatOpenAI", lambda **kwargs: ChatOpenAI(**kwargs, http_client=stub.http_client)
+    )
+    monkeypatch.setattr(
+        "src.extract.OpenAIEmbeddings", lambda **kwargs: DeterministicFakeEmbedding(size=16)
+    )
+
+    with pytest.raises(KeyError, match="no price for model 'some-unlisted-model'"):
+        extract_all()
+    assert stub.paths == []
 
 
 @pytest.mark.parametrize("parsing_error", [None, ValueError("bad json")])

@@ -22,7 +22,9 @@ from pydantic import BaseModel, Field
 
 from src.config import (
     REASONING_EFFORT,
+    SERVICE_TIER,
     require_key_for_paid_run,
+    require_price,
     settings,
     token_cost,
     usage_cost,
@@ -281,10 +283,10 @@ def _extract_encoding() -> tiktoken.Encoding:
 
 
 def _estimate_cost(input_tokens: int, output_tokens: int) -> float:
-    """An upper bound on the dollar cost of these token counts at the extract model's list price.
+    """Estimate the dollar cost of these token counts at the extract model's list price.
 
     Each project's prompt is new, so OpenAI may write all of it to its prompt cache, which costs
-    more than plain input. This prices every input token at that cache write rate.
+    more than plain input. Every input token is priced at that cache write rate.
     """
     return token_cost(
         settings.extract_model, input_tokens, output_tokens, cache_write_tokens=input_tokens
@@ -327,19 +329,21 @@ def _preview_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     print(prompt)
     print(
         f"{len(pending)} projects pending, estimated input tokens {input_tokens}, "
-        f"estimated cost at most ${cost:.4f}"
+        f"estimated cost ${cost:.4f}"
     )
     return {"projects": len(pending), "input_tokens": input_tokens, "cost": cost}
 
 
 def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     """Extract and write back cost fields for every pending project, then report measured usage."""
+    require_price(settings.extract_model)
     # zero temperature, this is a factual extraction task and should vary as little as possible.
     chat = ChatOpenAI(
         model=settings.extract_model,
         api_key=settings.openai_api_key,
         temperature=0,
         reasoning_effort=REASONING_EFFORT,
+        service_tier=SERVICE_TIER,
     )
     chain = chat.with_structured_output(StudyExtract, include_raw=True)
     embeddings = OpenAIEmbeddings(model=settings.embed_model, api_key=settings.openai_api_key)
@@ -349,14 +353,11 @@ def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
 
     extracted = 0
     usage = add_usage(None, None)
-    cost = 0.0
     for queue_id in pending:
         chunks = retrieve_chunks(store, cost_vector, capacity_vector, queue_id, settings.retrieval_k)
         prompt = build_prompt(queue_id, chunks)
         extract, call_usage = extract_for_project(chain, queue_id, prompt)
         usage = add_usage(usage, call_usage)
-        # priced as each reply arrives, so a model with no price stops the run after one call.
-        cost += usage_cost(settings.extract_model, call_usage)
         if extract is None:
             # nothing is stored, so the project stays pending for the next run.
             continue
@@ -364,6 +365,7 @@ def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
         extracted += 1
         print(f"{queue_id}: extracted, cost_per_kw {cost_per_kw}")
 
+    cost = usage_cost(settings.extract_model, usage)
     cached = usage.get("input_token_details") or {}
     print(
         f"extracted {extracted} of {len(pending)} projects, measured input tokens "
