@@ -15,11 +15,18 @@ import pandas as pd
 import tiktoken
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
+from langchain_core.messages.ai import UsageMetadata, add_usage
 from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from pydantic import BaseModel, Field
 
-from src.config import REASONING_EFFORT, require_key_for_paid_run, settings, token_cost
+from src.config import (
+    REASONING_EFFORT,
+    require_key_for_paid_run,
+    settings,
+    token_cost,
+    usage_cost,
+)
 from src.ingest_pdfs import existing_queue_ids, open_store
 from src.ingest_queue import (
     CREATE_STUDY_EXTRACTS_TABLE,
@@ -196,23 +203,21 @@ def retrieve_chunks(
 
 def extract_for_project(
     chain: Runnable, queue_id: str, prompt: str
-) -> tuple[StudyExtract | None, int, int]:
-    """Run the structured output chain and return the record with the tokens the call used.
+) -> tuple[StudyExtract | None, UsageMetadata | None]:
+    """Run the structured output chain and return the record with the usage the call reported.
 
     The chain is built with include_raw, so the reply's usage metadata gives the real token
     counts. The record is None, and the reason is printed, when the reply holds no record that
     fits the schema, for example a refusal. The known queue id wins over whatever the model guesses.
     """
     result = chain.invoke(prompt)
-    usage = result["raw"].usage_metadata or {}
-    input_tokens = usage.get("input_tokens", 0)
-    output_tokens = usage.get("output_tokens", 0)
+    usage = result["raw"].usage_metadata
     if result["parsed"] is None:
         reason = str(result["parsing_error"] or "the reply held no record").partition("\n")[0]
         print(f"{queue_id}: no structured reply, skipped, {reason}")
-        return None, input_tokens, output_tokens
+        return None, usage
     extract = result["parsed"].model_copy(update={"queue_id": queue_id})
-    return extract, input_tokens, output_tokens
+    return extract, usage
 
 
 def already_extracted_queue_ids() -> set[str]:
@@ -276,8 +281,14 @@ def _extract_encoding() -> tiktoken.Encoding:
 
 
 def _estimate_cost(input_tokens: int, output_tokens: int) -> float:
-    """Return the dollar cost for the given token counts at the extract model's list price."""
-    return token_cost(settings.extract_model, input_tokens, output_tokens)
+    """An upper bound on the dollar cost of these token counts at the extract model's list price.
+
+    Each project's prompt is new, so OpenAI may write all of it to its prompt cache, which costs
+    more than plain input. This prices every input token at that cache write rate.
+    """
+    return token_cost(
+        settings.extract_model, input_tokens, output_tokens, cache_write_tokens=input_tokens
+    )
 
 
 def extract_all(limit: int | None = None, rebuild: bool = False) -> dict[str, float]:
@@ -316,7 +327,7 @@ def _preview_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     print(prompt)
     print(
         f"{len(pending)} projects pending, estimated input tokens {input_tokens}, "
-        f"estimated cost ${cost:.4f}"
+        f"estimated cost at most ${cost:.4f}"
     )
     return {"projects": len(pending), "input_tokens": input_tokens, "cost": cost}
 
@@ -337,14 +348,15 @@ def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     capacity_vector = embeddings.embed_query(CAPACITY_RETRIEVAL_QUERY)
 
     extracted = 0
-    input_tokens = 0
-    output_tokens = 0
+    usage = add_usage(None, None)
+    cost = 0.0
     for queue_id in pending:
         chunks = retrieve_chunks(store, cost_vector, capacity_vector, queue_id, settings.retrieval_k)
         prompt = build_prompt(queue_id, chunks)
-        extract, call_input, call_output = extract_for_project(chain, queue_id, prompt)
-        input_tokens += call_input
-        output_tokens += call_output
+        extract, call_usage = extract_for_project(chain, queue_id, prompt)
+        usage = add_usage(usage, call_usage)
+        # priced as each reply arrives, so a model with no price stops the run after one call.
+        cost += usage_cost(settings.extract_model, call_usage)
         if extract is None:
             # nothing is stored, so the project stays pending for the next run.
             continue
@@ -352,12 +364,14 @@ def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
         extracted += 1
         print(f"{queue_id}: extracted, cost_per_kw {cost_per_kw}")
 
-    cost = _estimate_cost(input_tokens, output_tokens)
+    cached = usage.get("input_token_details") or {}
     print(
-        f"extracted {extracted} of {len(pending)} projects, measured input tokens {input_tokens}, "
-        f"output tokens {output_tokens}, cost ${cost:.4f}"
+        f"extracted {extracted} of {len(pending)} projects, measured input tokens "
+        f"{usage['input_tokens']} ({cached.get('cache_creation') or 0} written to and "
+        f"{cached.get('cache_read') or 0} read from the prompt cache), "
+        f"output tokens {usage['output_tokens']}, cost ${cost:.4f}"
     )
-    return {"projects": extracted, "input_tokens": input_tokens, "cost": cost}
+    return {"projects": extracted, "input_tokens": usage["input_tokens"], "cost": cost}
 
 
 def find_lbnl_workbook() -> Path | None:

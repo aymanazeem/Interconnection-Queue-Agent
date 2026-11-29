@@ -183,7 +183,7 @@ def _structured_reply(
 def test_extract_for_project_overrides_the_model_returned_queue_id() -> None:
     chain = MagicMock()
     chain.invoke.return_value = _structured_reply(StudyExtract(queue_id="wrong-id", studied_mw=100.0))
-    result, _, _ = extract_for_project(chain, "ac2115", "a prompt")
+    result, _ = extract_for_project(chain, "ac2115", "a prompt")
     assert result.queue_id == "ac2115"
     assert result.studied_mw == 100.0
 
@@ -191,21 +191,25 @@ def test_extract_for_project_overrides_the_model_returned_queue_id() -> None:
 def test_extract_for_project_returns_the_tokens_the_reply_reports() -> None:
     chain = MagicMock()
     chain.invoke.return_value = _structured_reply(StudyExtract(studied_mw=100.0), 900, 40)
-    _, input_tokens, output_tokens = extract_for_project(chain, "ac2115", "a prompt")
-    assert (input_tokens, output_tokens) == (900, 40)
+    _, usage = extract_for_project(chain, "ac2115", "a prompt")
+    assert (usage["input_tokens"], usage["output_tokens"]) == (900, 40)
 
 
 def test_extract_for_project_skips_a_reply_that_does_not_parse_and_says_why(capsys) -> None:
     chain = MagicMock()
     chain.invoke.return_value = _structured_reply(None, 600, 9, ValueError("bad json\nat line 1"))
-    assert extract_for_project(chain, "ac2115", "a prompt") == (None, 600, 9)
+    record, usage = extract_for_project(chain, "ac2115", "a prompt")
+    assert record is None
+    assert (usage["input_tokens"], usage["output_tokens"]) == (600, 9)
     assert "ac2115: no structured reply, skipped, bad json" in capsys.readouterr().out
 
 
 def test_extract_for_project_returns_no_record_when_the_model_gives_none() -> None:
     chain = MagicMock()
     chain.invoke.return_value = _structured_reply(None, 700, 5)
-    assert extract_for_project(chain, "ac2115", "a prompt") == (None, 700, 5)
+    record, usage = extract_for_project(chain, "ac2115", "a prompt")
+    assert record is None
+    assert (usage["input_tokens"], usage["output_tokens"]) == (700, 5)
 
 
 def test_write_extract_updates_the_panel_cost_per_kw(panel) -> None:
@@ -300,8 +304,9 @@ def test_extraction_asks_with_reasoning_off_for_a_reply_in_the_schema(
 
     summary = extract_all()
     assert summary["projects"] == 1
-    # the stub reports 50 input tokens for the call, and the summary carries that measured count.
+    # the stub reports 50 input tokens, 40 of them written to the prompt cache, and 5 output tokens.
     assert summary["input_tokens"] == 50
+    assert summary["cost"] == pytest.approx((10 * 0.10 + 40 * 0.125 + 5 * 0.50) / 1_000_000)
     assert len(stub.paths) == 1 and stub.paths[0].endswith("/chat/completions")
     body = stub.bodies[0]
     assert (body["reasoning_effort"], body["temperature"]) == ("none", 0)

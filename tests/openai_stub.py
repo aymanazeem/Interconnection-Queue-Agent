@@ -8,7 +8,8 @@ import httpx
 class StubOpenAI:
     """Answers every request with one fixed chat completion and keeps each request's path and body.
 
-    Pass http_client to ChatOpenAI and its requests go here instead of over the network.
+    Pass http_client to ChatOpenAI and its requests go here instead of over the network. Each reply
+    reports 50 input tokens, 40 of them written to the prompt cache, and 5 output tokens.
     """
 
     def __init__(self, content: str) -> None:
@@ -27,6 +28,7 @@ class StubOpenAI:
                 "object": "chat.completion",
                 "created": 0,
                 "model": self.bodies[-1]["model"],
+                "service_tier": "default",
                 "choices": [
                     {
                         "index": 0,
@@ -34,6 +36,11 @@ class StubOpenAI:
                         "finish_reason": "stop",
                     }
                 ],
-                "usage": {"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55},
+                "usage": {
+                    "prompt_tokens": 50,
+                    "completion_tokens": 5,
+                    "total_tokens": 55,
+                    "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 40},
+                },
             },
         )

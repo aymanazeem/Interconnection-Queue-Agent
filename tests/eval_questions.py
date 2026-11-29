@@ -13,11 +13,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages.ai import UsageMetadata, add_usage
 from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 
 from src.agent import STEP_LIMIT_REPLY, ask, build_agent
-from src.config import require_key_for_paid_run, settings, token_cost
+from src.config import require_key_for_paid_run, settings, usage_cost
 from src.ingest_pdfs import get_querying_store
 from src.ingest_queue import query_projects
 
@@ -248,24 +249,22 @@ def _tools_called(messages: list[BaseMessage]) -> list[str]:
     return [message.name for message in messages if isinstance(message, ToolMessage)]
 
 
-def _token_usage(messages: list[BaseMessage]) -> tuple[int, int]:
-    """Sum input and output tokens across the run from each reply's usage metadata."""
-    input_tokens = 0
-    output_tokens = 0
+def _token_usage(messages: list[BaseMessage]) -> UsageMetadata:
+    """Sum the usage metadata of every reply in the run, cache reads and writes included."""
+    usage = add_usage(None, None)
     for message in messages:
-        usage = getattr(message, "usage_metadata", None)
-        if usage:
-            input_tokens += usage.get("input_tokens", 0)
-            output_tokens += usage.get("output_tokens", 0)
-    return input_tokens, output_tokens
+        usage = add_usage(usage, getattr(message, "usage_metadata", None))
+    return usage
 
 
-def _cost(input_tokens: int, output_tokens: int) -> float:
-    return token_cost(settings.chat_model, input_tokens, output_tokens)
+def _cost(usage: UsageMetadata) -> float:
+    return usage_cost(settings.chat_model, usage)
 
 
-def answer_question(agent: CompiledStateGraph, prompt: str) -> tuple[str | None, list[str], int, int]:
-    """Run one question and return its answer, the tools it called, and its token counts.
+def answer_question(
+    agent: CompiledStateGraph, prompt: str
+) -> tuple[str | None, list[str], UsageMetadata]:
+    """Run one question and return its answer, the tools it called, and the tokens it used.
 
     The run is streamed so the messages so far survive a stop at the step limit. A stopped
     question has no answer, and the tokens it used still count.
@@ -278,8 +277,7 @@ def answer_question(agent: CompiledStateGraph, prompt: str) -> tuple[str | None,
         answer = None
     else:
         answer = messages[-1].text
-    input_tokens, output_tokens = _token_usage(messages)
-    return answer, _tools_called(messages), input_tokens, output_tokens
+    return answer, _tools_called(messages), _token_usage(messages)
 
 
 def run_wiring_pass(questions: list[EvalQuestion]) -> None:
@@ -298,14 +296,12 @@ def run_eval(questions: list[EvalQuestion]) -> None:
     # build the vector client on the main thread, the agent calls search_studies from worker threads
     # where creating the native chroma client fresh has proven flaky.
     get_querying_store()
-    total_input = 0
-    total_output = 0
+    total = add_usage(None, None)
     passed = 0
     total_checks = 0
     for index, question in enumerate(questions, start=1):
-        answer, tools, input_tokens, output_tokens = answer_question(agent, question.prompt)
-        total_input += input_tokens
-        total_output += output_tokens
+        answer, tools, usage = answer_question(agent, question.prompt)
+        total = add_usage(total, usage)
 
         print(f"[{index}] {question.prompt}")
         print(f"    tools called, {', '.join(tools) or 'none'}")
@@ -319,14 +315,17 @@ def run_eval(questions: list[EvalQuestion]) -> None:
             total_checks += 1
             print(f"    [{'pass' if ok else 'FAIL'}] {label}")
         print(
-            f"    tokens this question in {input_tokens} out {output_tokens}, "
-            f"running in {total_input} out {total_output}, cost so far ${_cost(total_input, total_output):.4f}\n"
+            f"    tokens this question in {usage['input_tokens']} out {usage['output_tokens']}, "
+            f"running in {total['input_tokens']} out {total['output_tokens']}, "
+            f"cost so far ${_cost(total):.4f}\n"
         )
 
+    cached = total.get("input_token_details") or {}
     print(f"checks passed {passed} of {total_checks}")
     print(
-        f"measured tokens in {total_input} out {total_output}, "
-        f"total cost ${_cost(total_input, total_output):.4f}"
+        f"measured tokens in {total['input_tokens']} ({cached.get('cache_creation') or 0} written to "
+        f"and {cached.get('cache_read') or 0} read from the prompt cache) out {total['output_tokens']}, "
+        f"total cost ${_cost(total):.4f}"
     )
 
 

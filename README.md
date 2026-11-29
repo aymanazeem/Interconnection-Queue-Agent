@@ -166,3 +166,5 @@ make eval DRY_RUN=false
 - The queue panel is built from the Queued Up: 2026 Edition data file, with queues as of the end of 2025, by Lawrence Berkeley National Laboratory and GridTracker, licensed CC BY 4.0, https://emp.lbl.gov/publications/queued-2026-edition-characteristics
 - US Department of Energy i2X program
 - Gorman et al., grid connection barriers, Joule 2024
+- OpenAI API pricing, the source of the model prices in src/config.py, https://platform.openai.com/docs/pricing
+- OpenAI model deprecations, the shutdown dates behind the choice of models, https://platform.openai.com/docs/deprecations

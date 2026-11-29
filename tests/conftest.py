@@ -20,6 +20,8 @@ def offline_and_unpaid(monkeypatch):
     # the developer's .env may name other models, so tests request and price the defaults.
     for field in ("chat_model", "extract_model", "embed_model"):
         monkeypatch.setattr(settings, field, Settings.model_fields[field].default)
+    # ChatOpenAI refuses a proxy set in the shell alongside the stub client some tests pass it.
+    monkeypatch.delenv("OPENAI_PROXY", raising=False)
     # tiktoken downloads its encodings on first use, so token counts use a local stand-in.
     monkeypatch.setattr(tiktoken, "encoding_for_model", lambda model: StandInEncoding())
     monkeypatch.setattr(tiktoken, "get_encoding", lambda name: StandInEncoding())

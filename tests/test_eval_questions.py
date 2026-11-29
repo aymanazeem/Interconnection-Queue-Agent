@@ -60,11 +60,11 @@ def looping_agent(monkeypatch):
 
 
 def test_a_question_stopped_at_the_step_limit_still_counts_its_tokens(looping_agent) -> None:
-    answer, tools, input_tokens, output_tokens = eval_questions.answer_question(build_agent(), "loop")
+    answer, tools, usage = eval_questions.answer_question(build_agent(), "loop")
     assert answer is None
     assert tools and set(tools) == {"query_queue"}
     # five model replies ran before the stop, each reporting 100 in and 10 out.
-    assert (input_tokens, output_tokens) == (500, 50)
+    assert (usage["input_tokens"], usage["output_tokens"]) == (500, 50)
 
 
 def test_a_question_stopped_at_the_step_limit_fails_every_check(looping_agent, capsys) -> None:
