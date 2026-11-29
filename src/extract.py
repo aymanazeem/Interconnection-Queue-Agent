@@ -1,7 +1,7 @@
 """Extract cost fields from PJM study excerpts and write them back into the queue panel.
 
 Each project sends only its top retrieved chunks to the chat model, never the whole
-PDF, which is what keeps a nano tier model both cheap and focused on the passages that
+PDF, which is what keeps a small model both cheap and focused on the passages that
 actually mention cost. The full extracted record lands in the study_extracts table,
 and cost_per_kw is copied onto the matching row of the projects table, since that is
 the field the structured query tool already expects to find populated.
@@ -19,7 +19,7 @@ from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from pydantic import BaseModel, Field
 
-from src.config import require_key_for_paid_run, settings, token_cost
+from src.config import REASONING_EFFORT, require_key_for_paid_run, settings, token_cost
 from src.ingest_pdfs import existing_queue_ids, open_store
 from src.ingest_queue import (
     CREATE_STUDY_EXTRACTS_TABLE,
@@ -60,8 +60,9 @@ leave that field blank. Copy each figure exactly as written and do not add or su
 # a small structured record, used only to size the dry run cost estimate.
 ESTIMATED_OUTPUT_TOKENS = 120
 
-# used only if the configured extract model is not in tiktoken's built in table.
-FALLBACK_ENCODING = "cl100k_base"
+# used only if the configured extract model is not in tiktoken's built in table, as gpt-6-luna is
+# not in tiktoken 0.14. it is the encoding tiktoken gives the gpt-4o, gpt-4.1, gpt-5 and o series.
+FALLBACK_ENCODING = "o200k_base"
 
 # the current lbnl snapshot carries no hand extracted cost column, so this only matters
 # if a future release of the workbook adds one under this name.
@@ -322,8 +323,13 @@ def _preview_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
 
 def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     """Extract and write back cost fields for every pending project, then report measured usage."""
-    # zero temperature, this is a factual extraction task and should not vary between runs.
-    chat = ChatOpenAI(model=settings.extract_model, api_key=settings.openai_api_key, temperature=0)
+    # zero temperature, this is a factual extraction task and should vary as little as possible.
+    chat = ChatOpenAI(
+        model=settings.extract_model,
+        api_key=settings.openai_api_key,
+        temperature=0,
+        reasoning_effort=REASONING_EFFORT,
+    )
     chain = chat.with_structured_output(StudyExtract, include_raw=True)
     embeddings = OpenAIEmbeddings(model=settings.embed_model, api_key=settings.openai_api_key)
     # both queries are fixed, so embed each once and reuse them for every project.

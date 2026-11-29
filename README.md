@@ -66,7 +66,7 @@ Right now three projects have a full extracted cost, all of them withdrawn solar
 
 - Python 3.11 to 3.14
 - LangChain and LangGraph for the agent and the retrieval plumbing
-- OpenAI for embeddings, cost extraction, and the agent's reasoning
+- OpenAI's gpt-6-luna for cost extraction and the agent, with its reasoning mode off, and text-embedding-3-small for the embeddings ([why these models](docs/decisions.md#models-gpt-6-luna-with-reasoning-off))
 - DuckDB for the structured queue panel
 - Chroma for the local vector store
 - gridstatus and the LBNL Queued Up dataset for the queue data

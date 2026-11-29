@@ -7,6 +7,7 @@ from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.messages import AIMessage
+from langchain_openai import ChatOpenAI
 from pydantic import ValidationError
 
 from src.config import settings
@@ -33,6 +34,7 @@ from src.ingest_queue import (
     query_projects,
     read_fixture,
 )
+from tests.openai_stub import StubOpenAI
 
 
 @pytest.fixture
@@ -277,6 +279,33 @@ def test_extract_all_writes_the_panel_back_through_the_run_path_with_a_mocked_ll
     assert summary["input_tokens"] == 1_234
     chat.with_structured_output.assert_called_once_with(StudyExtract, include_raw=True)
 
+    rows = query_projects("SELECT cost_per_kw FROM projects WHERE queue_id = 'ac2115'")
+    assert rows[0]["cost_per_kw"] == pytest.approx(20.0)
+
+
+def test_extraction_asks_with_reasoning_off_for_a_reply_in_the_schema(
+    store_with_chunks, monkeypatch
+) -> None:
+    # the whole request path offline, through the real structured output chain to a stub API.
+    record = StudyExtract(studied_mw=100.0, total_network_upgrade_cost_usd=2_000_000.0)
+    stub = StubOpenAI(record.model_dump_json())
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
+    monkeypatch.setattr(
+        "src.extract.ChatOpenAI", lambda **kwargs: ChatOpenAI(**kwargs, http_client=stub.http_client)
+    )
+    monkeypatch.setattr(
+        "src.extract.OpenAIEmbeddings", lambda **kwargs: DeterministicFakeEmbedding(size=16)
+    )
+
+    summary = extract_all()
+    assert summary["projects"] == 1
+    # the stub reports 50 input tokens for the call, and the summary carries that measured count.
+    assert summary["input_tokens"] == 50
+    assert len(stub.paths) == 1 and stub.paths[0].endswith("/chat/completions")
+    body = stub.bodies[0]
+    assert (body["reasoning_effort"], body["temperature"]) == ("none", 0)
+    assert body["response_format"]["type"] == "json_schema"
     rows = query_projects("SELECT cost_per_kw FROM projects WHERE queue_id = 'ac2115'")
     assert rows[0]["cost_per_kw"] == pytest.approx(20.0)
 

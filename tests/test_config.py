@@ -123,8 +123,8 @@ def test_search_k_reads_at_least_as_wide_as_extraction_retrieval() -> None:
 
 
 def test_token_cost_reads_the_price_from_the_model_table() -> None:
-    assert token_cost("gpt-4.1-mini", 1_000_000, 0) == pytest.approx(0.40)
-    assert token_cost("gpt-4.1-mini", 0, 1_000_000) == pytest.approx(1.60)
+    assert token_cost("gpt-6-luna", 1_000_000, 0) == pytest.approx(0.10)
+    assert token_cost("gpt-6-luna", 0, 1_000_000) == pytest.approx(0.50)
 
 
 def test_token_cost_raises_for_a_model_with_no_listed_price() -> None:

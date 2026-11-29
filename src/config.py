@@ -19,13 +19,19 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER_API_KEY = "sk-your-key-here"
 
 # openai list prices in dollars per million tokens, keyed by model so a model swap picks up the
-# right price with no change in the calling code. the embedding model bills input only.
+# right price with no change in the calling code. standard tier, from
+# https://platform.openai.com/docs/pricing as of 28 November 2026. gpt-6-luna charges more for
+# prompts over 272,000 input tokens, far beyond any request here, and bills its reasoning as
+# output. the embedding model bills input only.
 MODEL_PRICES: dict[str, dict[str, float]] = {
-    "gpt-4.1": {"input": 2.00, "output": 8.00},
-    "gpt-4.1-mini": {"input": 0.40, "output": 1.60},
-    "gpt-4.1-nano": {"input": 0.10, "output": 0.40},
+    "gpt-6-luna": {"input": 0.10, "output": 0.50},
     "text-embedding-3-small": {"input": 0.02, "output": 0.00},
 }
+
+# gpt-6-luna reasons before it answers unless reasoning is off. with it off the model accepts
+# temperature 0 and can call tools on the chat completions API, which the agent uses, and it works
+# like the non-reasoning models it replaced. a swapped chat model has to accept it too.
+REASONING_EFFORT = "none"
 
 
 def token_cost(model: str, input_tokens: int, output_tokens: int) -> float:
@@ -56,8 +62,8 @@ class Settings(BaseSettings):
     pjm_api_key: str = ""
 
     # the env names carry an OPENAI_ prefix, the public attributes stay short.
-    chat_model: str = Field(default="gpt-4.1-mini", validation_alias="OPENAI_CHAT_MODEL")
-    extract_model: str = Field(default="gpt-4.1-nano", validation_alias="OPENAI_EXTRACT_MODEL")
+    chat_model: str = Field(default="gpt-6-luna", validation_alias="OPENAI_CHAT_MODEL")
+    extract_model: str = Field(default="gpt-6-luna", validation_alias="OPENAI_EXTRACT_MODEL")
     embed_model: str = Field(default="text-embedding-3-small", validation_alias="OPENAI_EMBED_MODEL")
 
     # one ISO keeps the first build tight. the queue panel and the study PDFs both come

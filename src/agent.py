@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 
-from src.config import settings
+from src.config import REASONING_EFFORT, settings
 from src.tools import GROUNDING_FINDINGS, query_queue, search_studies
 
 # a single question must never trigger an unbounded chain of tool calls, this caps the
@@ -81,7 +81,12 @@ def build_agent(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
     loop carries context between questions. The single shot ask path leaves it unset.
     """
     # zero temperature, answers should be reproducible and stay close to the retrieved evidence.
-    model = ChatOpenAI(model=settings.chat_model, api_key=settings.openai_api_key, temperature=0)
+    model = ChatOpenAI(
+        model=settings.chat_model,
+        api_key=settings.openai_api_key,
+        temperature=0,
+        reasoning_effort=REASONING_EFFORT,
+    )
     agent = create_agent(model, AGENT_TOOLS, system_prompt=SYSTEM_PROMPT, checkpointer=checkpointer)
     agent = agent.with_config({"recursion_limit": RECURSION_LIMIT})
     # confirm the cap took, an unbounded tool loop is the one real cost risk in this component.
