@@ -84,8 +84,8 @@ class Settings(BaseSettings):
     )
     pdf_fetch_delay_seconds: float = 1.0
 
-    # pjm switched to the cluster cycle process on this date. projects from it onward have no
-    # individual study PDF at these URLs, so the fetch selection only considers earlier ones.
+    # pjm's AG2 queue window opened on this date. none of the AG2 or later projects checked has a
+    # study PDF at the fetch urls, so the fetch selection only considers earlier ones.
     pdf_study_cutoff: date = date(2020, 10, 1)
 
     # chunking for the PDF ingester.
