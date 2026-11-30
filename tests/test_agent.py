@@ -1,3 +1,4 @@
+import pytest
 from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -46,6 +47,21 @@ class RoutingFakeChatModel(BaseChatModel):
             call = {"name": "query_queue", "args": {"sql": "SELECT count(*) FROM projects"}, "id": "call-1"}
         routed = AIMessage(content="", tool_calls=[call])
         return ChatResult(generations=[ChatGeneration(message=routed)])
+
+
+class StrictRoutingFakeChatModel(RoutingFakeChatModel):
+    """Routes like RoutingFakeChatModel, but refuses a history with an unanswered tool call, as the API does."""
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        open_calls: set[str] = set()
+        for message in messages:
+            if isinstance(message, ToolMessage):
+                open_calls.discard(message.tool_call_id)
+            elif open_calls:
+                raise ValueError("a tool call has no reply")
+            if isinstance(message, AIMessage):
+                open_calls = {call["id"] for call in message.tool_calls}
+        return super()._generate(messages, stop, run_manager, **kwargs)
 
 
 class FakeRetriever:
@@ -123,6 +139,22 @@ def test_a_chat_carries_on_after_a_turn_hits_the_step_limit(monkeypatch) -> None
     history = conversation._agent.get_state(conversation._config).values["messages"]
     assert isinstance(history[-1], ToolMessage)
     assert conversation.ask("a plain question") == "answered a plain question"
+
+
+def test_a_chat_carries_on_after_a_tool_fails(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
+    monkeypatch.setattr("src.agent.ChatOpenAI", lambda **kwargs: StrictRoutingFakeChatModel())
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("the embedding call was refused")
+
+    monkeypatch.setattr("src.tools.get_retriever", refuse)
+    monkeypatch.setattr("src.tools.query_projects", lambda sql: [{"n": 1}])
+    conversation = Conversation()
+    with pytest.raises(RuntimeError, match="refused"):
+        conversation.ask("why is the upgrade cost so high")
+    assert conversation.ask("how many projects are there") == "final answer from query_queue"
 
 
 def test_query_queue_reports_a_missing_panel_as_text(tmp_path, monkeypatch) -> None:

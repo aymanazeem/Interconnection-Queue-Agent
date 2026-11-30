@@ -96,6 +96,9 @@ class Settings(BaseSettings):
     retrieval_k: int = 5
     search_k: int = 8
 
+    # the chat page's port on this machine, http://127.0.0.1:8000 by default.
+    app_port: int = 8000
+
     # the single root every path below derives from.
     data_dir: Path = REPO_ROOT / "data"
 
@@ -163,3 +166,14 @@ def require_key_for_paid_run() -> None:
         raise SystemExit(
             "DRY_RUN is false but there is no real OpenAI key, put your own key in OPENAI_API_KEY in .env"
         )
+
+
+# the chat page listens on this machine only, so no other computer can send it questions that
+# spend on the key. it is fixed here rather than a setting for that reason.
+APP_HOST = "127.0.0.1"
+# a longer question is refused before it reaches the model.
+MAX_QUESTION_CHARS = 2000
+# the page keeps one conversation per browser tab in memory and drops the oldest past this many.
+MAX_CHAT_SESSIONS = 20
+# the chat page's html, css and javascript.
+STATIC_DIR = REPO_ROOT / "src" / "static"

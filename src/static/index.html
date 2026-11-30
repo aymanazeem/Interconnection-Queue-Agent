@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Interconnection queue agent</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <span class="title">Interconnection queue agent</span>
+    <span class="tag" id="dry-run" title="Nothing is sent to the model. Restart with make app DRY_RUN=false for real answers." hidden>Dry run</span>
+    <button type="button" class="quiet" id="new-chat" hidden>New chat</button>
+  </header>
+
+  <main id="chat" aria-live="polite">
+    <section id="empty">
+      <h1>Ask about power projects that applied to connect to the PJM grid.</h1>
+      <div class="suggestions">
+        <button type="button" class="suggestion">Which solar projects look most at risk of withdrawing?</button>
+        <button type="button" class="suggestion">Which projects have the highest upgrade cost per kW?</button>
+        <button type="button" class="suggestion">How many wind projects have withdrawn?</button>
+      </div>
+    </section>
+  </main>
+
+  <form id="ask">
+    <div class="box">
+      <textarea id="question" rows="1" placeholder="Ask a question" aria-label="Question"></textarea>
+      <button type="submit" id="send" aria-label="Send" disabled>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
+  </form>
+</body>
+</html>

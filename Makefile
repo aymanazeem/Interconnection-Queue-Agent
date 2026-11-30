@@ -1,13 +1,13 @@
 # Interconnection queue agent, common tasks.
 # Uses the project venv; create it with `make install` if it does not exist.
-# embed, extract and eval only call OpenAI with DRY_RUN=false, e.g. `make extract DRY_RUN=false`.
+# embed, extract, eval and app only call OpenAI with DRY_RUN=false, e.g. `make extract DRY_RUN=false`.
 
 # interpreter used to create the venv
 PYTHON ?= python3
 PY := ./.venv/bin/python
 PIP := ./.venv/bin/pip
 
-.PHONY: help install data panel fetch embed extract eval check test clean
+.PHONY: help install data panel fetch embed extract eval app check test clean
 
 help:
 	@echo "Targets, with the pipeline steps in the order a fresh clone runs them:"
@@ -19,9 +19,10 @@ help:
 	@echo "  embed     split the study PDFs into chunks and embed them"
 	@echo "  extract   read the cost figures from each study into the panel"
 	@echo "  eval      put the evaluation questions to the agent and check its answers"
+	@echo "  app       chat with the agent in your browser"
 	@echo "  test      run the test suite"
 	@echo "  clean     remove __pycache__"
-	@echo "embed, extract and eval are dry runs unless DRY_RUN=false, e.g. make extract DRY_RUN=false"
+	@echo "embed, extract, eval and app are dry runs unless DRY_RUN=false, e.g. make app DRY_RUN=false"
 
 install: $(PIP)
 	$(PIP) install -r requirements.txt
@@ -51,6 +52,9 @@ extract:
 
 eval:
 	$(PY) -m tests.eval_questions
+
+app:
+	$(PY) -m src.app
 
 test:
 	$(PY) -m pytest -q
