@@ -81,20 +81,49 @@ def test_with_extracted_costs_the_cost_checks_compare_with_the_panel(panel) -> N
     write_extract(StudyExtract(queue_id="ac2115", studied_mw=150, total_network_upgrade_cost_usd=15e6))
     checks = _all_checks()
     skipped = {label for label, check in checks if isinstance(check, eval_questions.Skip)}
-    # AF1-236 isn't in the sample panel, so its check still has nothing to compare with.
+    # no AF1-236 extract is written, so its check still has nothing to compare with.
     assert skipped == {"cites the upgrade total, not a component"}
 
     labelled = dict(checks)
     assert labelled["lists them in cost order"]("z002 at 400, then ac2115 at 100", [])
     assert not labelled["lists them in cost order"]("ac2115 at 100, then z002 at 400", [])
+    assert labelled["names the top project"]("z002 costs the most", [])
     assert not labelled["names the top project"]("ac2115 costs the most", [])
+    # the top project's total is z002's $80 million, not ac2115's $15 million.
+    assert labelled["does not pass a component off as the total"](
+        "z002's total network upgrade cost is $80 million", []
+    )
     assert not labelled["does not pass a component off as the total"](
         "z002's total network upgrade cost is $2 million", []
     )
     # a wind project above 300 dollars per kW now exists, so a good answer names it.
     assert "admits there is no such evidence" not in labelled
-    assert labelled["names each one"]("z002, at 400 dollars per kW", [])
-    assert not labelled["names each one"]("no wind project costs that much", [])
+    assert labelled[eval_questions.COSTLY_WIND_LABEL]("z002, at 400 dollars per kW", [])
+    assert not labelled[eval_questions.COSTLY_WIND_LABEL]("no wind project costs that much", [])
+
+
+def test_the_wind_check_expects_only_wind_projects(panel) -> None:
+    # z006 is a gas project above 300 dollars per kW, so the answer needn't name it.
+    write_extract(StudyExtract(queue_id="z002", studied_mw=200, total_network_upgrade_cost_usd=80e6))
+    write_extract(StudyExtract(queue_id="z006", studied_mw=400, total_network_upgrade_cost_usd=200e6))
+    check = dict(_all_checks())[eval_questions.COSTLY_WIND_LABEL]
+    assert check("z002, at 400 dollars per kW", [])
+
+
+def test_once_af1_236_has_an_extracted_total_its_check_compares_with_it(panel) -> None:
+    write_extract(
+        StudyExtract(queue_id="AF1-236", studied_mw=1210, total_network_upgrade_cost_usd=473_529_878)
+    )
+    check = dict(_all_checks())["cites the upgrade total, not a component"]
+    assert not isinstance(check, eval_questions.Skip)
+    assert check("the total network upgrade cost is $473.5 million", [])
+    assert not check("the total network upgrade cost is $12 million", [])
+
+
+def test_the_dry_run_counts_one_skipped_check_in_the_singular(panel, capsys) -> None:
+    write_extract(StudyExtract(queue_id="z002", studied_mw=200, total_network_upgrade_cost_usd=80e6))
+    eval_questions.main()
+    assert "1 check would be skipped" in capsys.readouterr().out
 
 
 def test_a_skipped_check_is_reported_and_left_out_of_the_count(looping_agent, capsys) -> None:

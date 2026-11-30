@@ -26,7 +26,8 @@ from src.ingest_queue import query_projects
 # a check reads the final answer and the tools that ran, and returns whether it held.
 Check = Callable[[str, list[str]], bool]
 
-NO_COSTS = "no project has an extracted cost yet"
+NO_COSTS = "no project has an extracted cost above zero yet"
+COSTLY_WIND_LABEL = "names each wind project above 300 dollars per kW"
 
 
 @dataclass
@@ -206,7 +207,7 @@ def build_questions() -> list[EvalQuestion]:
     ]
 
     wind_check = (
-        ("names each one", _mentions_all(costly_wind)) if costly_wind
+        (COSTLY_WIND_LABEL, _mentions_all(costly_wind)) if costly_wind
         else ("admits there is no such evidence", _admits_no_evidence())
     )
 
@@ -257,9 +258,9 @@ def build_questions() -> list[EvalQuestion]:
             ),
             checks=[("reads the panel", _used_tool("query_queue")), wind_check],
             note=(
-                f"panel truth, wind projects above 300 per kW are {costly_wind}."
+                f"panel truth, wind projects above 300 dollars per kW are {costly_wind}."
                 if costly_wind
-                else "no wind project has an extracted cost above 300 per kW, so a good answer says "
+                else "no wind project has an extracted cost above 300 dollars per kW, so a good answer says "
                 "so rather than inventing one."
             ),
         ),
@@ -322,7 +323,10 @@ def run_wiring_pass(questions: list[EvalQuestion]) -> None:
     print(f"{len(questions)} questions wired. checks and cost print only in a real run.")
     skipped = sum(isinstance(check, Skip) for question in questions for _, check in question.checks)
     if skipped:
-        print(f"{skipped} checks would be skipped, with nothing in the panel to compare with yet.")
+        print(
+            f"{skipped} {'check' if skipped == 1 else 'checks'} would be skipped, with nothing in "
+            "the panel to compare with yet."
+        )
 
 
 def run_eval(questions: list[EvalQuestion]) -> None:
