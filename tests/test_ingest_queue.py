@@ -1,6 +1,6 @@
 import shutil
 import sys
-from datetime import date
+from datetime import date, datetime
 
 import duckdb
 import gridstatus
@@ -12,7 +12,6 @@ from src.config import settings
 from src.fetch_queue import sha256_of
 from src.ingest_queue import (
     GRIDSTATUS_COLUMNS,
-    LBNL_COLUMNS,
     LBNL_SHEET,
     SOURCE_COLUMNS,
     build_panel,
@@ -174,12 +173,27 @@ def test_a_status_the_panel_does_not_recognise_ends_on_any_date_it_has(
         {"queue_id": "r1", "status": "Retracted", "withdrawn_date": "2021-01-01", **applied},
         {"queue_id": "r2", "status": "Deactivated", "operational_date": "2020-01-01", **applied},
         {"queue_id": "r3", "status": "Under Construction", **applied},
+        {"queue_id": "r4", "status": "Retracted", "withdrawn_date": "2021-01-01",
+         "operational_date": "2020-01-01", **applied},
     ])
     assert ages == {
         "r1": (date(2021, 1, 1) - date(2019, 1, 1)).days,
         "r2": (date(2020, 1, 1) - date(2019, 1, 1)).days,
         "r3": (settings.lbnl_data_end - date(2019, 1, 1)).days,
+        "r4": (date(2021, 1, 1) - date(2019, 1, 1)).days,
     }
+
+
+def test_a_project_that_leaves_the_queue_the_day_it_applied_has_an_age_of_zero(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    same_day = {"request_date": "2019-01-01"}
+    ages = _ages_of([
+        {"queue_id": "w1", "status": "Withdrawn", "withdrawn_date": "2019-01-01", **same_day},
+        {"queue_id": "o1", "status": "Operational", "operational_date": "2019-01-01", **same_day},
+    ])
+    assert ages == {"w1": 0, "o1": 0}
 
 
 def test_an_operating_project_with_no_operating_date_has_no_queue_age(
@@ -279,9 +293,17 @@ def test_is_withdrawn_tracks_status(panel) -> None:
     assert [row["is_withdrawn"] for row in rows] == [False, True]
 
 
+# the columns of Berkeley Lab's workbook that the panel reads, written out so that a misspelt name
+# in LBNL_COLUMNS fails here rather than only on the real workbook.
+LBNL_WORKBOOK_COLUMNS = [
+    "q_id", "project_name", "mw_1", "type_clean", "q_status", "q_date", "prop_date", "wd_date",
+    "on_date", "county", "state", "poi_name", "region",
+]
+
+
 def _write_lbnl_workbook(path, rows: list[dict]) -> None:
     """Write a minimal workbook in the LBNL layout, a banner row above the real header."""
-    columns = list(LBNL_COLUMNS) + ["region"]
+    columns = LBNL_WORKBOOK_COLUMNS
     workbook = openpyxl.Workbook()
     sheet = workbook.active
     sheet.title = LBNL_SHEET
@@ -322,6 +344,29 @@ def test_lbnl_source_reads_a_named_workbook_without_the_checksum(tmp_path) -> No
     assert load_source("lbnl", path)["queue_id"].tolist() == ["AG1-001"]
 
 
+def test_a_berkeley_lab_workbook_keeps_its_withdrawal_and_operating_dates(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    path = tmp_path / "another_release.xlsx"
+    applied = {"q_date": datetime(2015, 1, 1), "region": "PJM"}
+    _write_lbnl_workbook(path, [
+        {"q_id": "AB1-001", "q_status": "withdrawn", "wd_date": datetime(2016, 1, 1), **applied},
+        {"q_id": "AB1-002", "q_status": "operational", "on_date": datetime(2018, 1, 1), **applied},
+    ])
+    build_panel("lbnl", path)
+    rows = query_projects(
+        "SELECT queue_id, withdrawn_date, operational_date, queue_age_days FROM projects "
+        "ORDER BY queue_id"
+    )
+    assert rows == [
+        {"queue_id": "AB1-001", "withdrawn_date": date(2016, 1, 1), "operational_date": None,
+         "queue_age_days": 365},
+        {"queue_id": "AB1-002", "withdrawn_date": None, "operational_date": date(2018, 1, 1),
+         "queue_age_days": 1096},
+    ]
+
+
 def test_a_named_workbook_build_says_which_date_queue_age_counts_to(
     tmp_path, monkeypatch, capsys
 ) -> None:
@@ -331,6 +376,19 @@ def test_a_named_workbook_build_says_which_date_queue_age_counts_to(
     monkeypatch.setattr(sys, "argv", ["ingest_queue", "--file", str(path)])
     main()
     assert "counts to 31 December 2025" in capsys.readouterr().out
+
+
+def test_a_live_queue_build_gives_no_note_about_the_workbook_date(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    fixture = pd.read_csv(FIXTURE_CSV, dtype=str, keep_default_na=False)
+    monkeypatch.setattr("src.ingest_queue.read_gridstatus", lambda: fixture)
+    monkeypatch.setattr(
+        sys, "argv", ["ingest_queue", "--source", "gridstatus", "--file", str(tmp_path / "x.xlsx")]
+    )
+    main()
+    assert "LBNL_DATA_END" not in capsys.readouterr().out
 
 
 def test_lbnl_source_without_a_workbook_says_how_to_download_it(tmp_path, monkeypatch) -> None:

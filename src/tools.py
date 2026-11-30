@@ -51,8 +51,8 @@ There is one main table, projects, with these columns:
   cost_per_kw (double, network upgrade cost per kW, null when no study was extracted),
   queue_age_days (integer, the days from request_date until the project withdrew or began
     operating, or for a project still in the queue, until the end of the data, which is
-    {DATA_END} for Berkeley Lab's workbook; null when request_date or that end date is missing,
-    or the end date comes before request_date),
+    {DATA_END} for Berkeley Lab's workbook and the download day for PJM's live queue; null when
+    request_date or that end date is missing, or the end date comes before request_date),
   is_withdrawn (boolean).
 
 status is one of active, withdrawn, operational, suspended, other.

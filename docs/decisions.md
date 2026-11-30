@@ -116,7 +116,7 @@ The model names and prices live in `src/config.py`.
 **Decision.** The panel's `queue_age_days` counts the days from a project's request to the day it withdrew or began operating. For a project still in the queue, it counts to the date the data runs to: 31 December 2025 for Berkeley Lab's spreadsheet (`lbnl_data_end` in `src/config.py`), or the day PJM's live queue is downloaded. A project whose status the panel doesn't recognise counts to its withdrawal or operating date if it has one, and otherwise to the end of the data; none of Berkeley Lab's PJM projects has such a status. The age is blank when the request date or the end date is missing, or the end date falls before the request date. The panel also keeps the two dates, as `withdrawn_date` and `operational_date`.
 
 **Why.**
-- **Time in the queue stops when a project leaves it.** Counted to the day the panel is built, a project that applied in 2009 and withdrew a year later would show about 17 years in the queue in a panel built in November 2026.
+- **Time in the queue stops when a project leaves it.** The median withdrawn project, the middle one by time in the queue, withdrew 714 days, about two years, after it applied. Counted to the day I built the panel, 30 November 2026, the median would be about 8.7 years. For operating projects, it is 1,150 days, about three years, against over 15 years.
 - **Berkeley Lab measures time in the queue the same way.** Its spreadsheet times projects from request to withdrawal and from request to commercial operation (its sheets 28 and 37 to 40).
 - **The statuses are as of a known date.** The spreadsheet gives each project's status "as of the end of 2025", so an active project was last known to be active then.
 
@@ -125,11 +125,11 @@ The model names and prices live in `src/config.py`.
 - **Counting every project to the end of the data.** Every build would give the same ages, but they would still be wrong for projects that left the queue.
 - **Keeping only the dates,** and leaving the agent to work out each age in SQL. Every question about time in the queue would then depend on the agent getting that rule right.
 
-**Evidence.** In the pinned spreadsheet, 86 withdrawn PJM projects have no withdrawal date, 7 operating ones have no operating date, and 5 have an end date before their request date. With the 48 that have no request date, 146 projects have no queue age. Tests check a project of each status and each way an age can be blank. They also check that the live queue keeps its two dates, under gridstatus's own column names, and counts to the day it is downloaded.
+**Evidence.** In the pinned spreadsheet, 86 withdrawn PJM projects have no withdrawal date, 7 operating ones have no operating date, and 5 have an end date before their request date. With the 48 that have no request date, 146 projects have no queue age. Tests check a project of each status, one that leaves the queue the day it applied, and each way an age can be blank. They also check that both sources keep the two dates under their own column names, and that the live queue counts to the day it is downloaded.
 
 **Trade-offs.**
 - A project still waiting today has been in the queue longer than its age says, by the time since the end of 2025.
-- A few of the spreadsheet's dates come after the end of 2025. 11 withdrawn projects withdrew between 6 and 16 January 2026, such as AJ1-010, and their ages run to those dates. AH1-341 is active but has a withdrawal date of 13 January 2026, and its age runs to the end of 2025, as for any active project.
+- Twelve withdrawal dates come after the end of 2025, though no request or operating date does, so for these projects the data runs a little past the date its statuses are given for. 11 withdrawn projects withdrew between 6 and 16 January 2026, such as AJ1-010, and their ages run to those dates. AH1-341 is active but has a withdrawal date of 13 January 2026, and its age runs to the end of 2025, as for any active project.
 - The end date is fixed for the pinned release. A build from another release with `--file` still counts to 31 December 2025, unless `LBNL_DATA_END` gives that release's date. The build says so.
 
 ## Fuel types

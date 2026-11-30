@@ -397,7 +397,7 @@ def main() -> None:
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(f"could not build the panel: {error}") from error
     print(format_summary())
-    if args.file is not None:
+    if args.file is not None and args.source == "lbnl":
         data_end = settings.lbnl_data_end
         print(
             f"\nqueue age for projects still in the queue counts to {data_end.day} "
