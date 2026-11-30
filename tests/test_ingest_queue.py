@@ -88,6 +88,7 @@ def test_panel_queries_cannot_read_local_files(panel, tmp_path) -> None:
         f"SELECT * FROM read_csv('{secret}')",
         # a quoted path with a known extension is read as a file.
         f"SELECT * FROM '{table}'",
+        f"WITH leaked AS (SELECT * FROM read_text('{secret}')) SELECT * FROM leaked",
     ):
         with pytest.raises(duckdb.PermissionException):
             query_projects(sql)
@@ -266,6 +267,26 @@ def test_query_projects_rejects_a_non_select() -> None:
 def test_query_projects_rejects_stacked_statements() -> None:
     with pytest.raises(ValueError):
         query_projects("SELECT 1; DROP TABLE projects")
+
+
+def test_query_projects_accepts_a_with_clause_but_still_cannot_write(panel) -> None:
+    rows = query_projects(
+        "WITH solar AS (SELECT * FROM projects WHERE fuel_type = 'solar') "
+        "SELECT count(*) AS n FROM solar"
+    )
+    assert rows[0]["n"] > 0
+    before = query_projects("SELECT count(*) AS n FROM projects")[0]["n"]
+    with pytest.raises(duckdb.Error, match="read-only"):
+        query_projects("WITH gone AS (SELECT queue_id FROM projects) DELETE FROM projects")
+    assert query_projects("SELECT count(*) AS n FROM projects")[0]["n"] == before
+
+
+def test_a_query_that_runs_too_long_is_stopped_with_a_plain_message(panel, monkeypatch) -> None:
+    monkeypatch.setattr("src.ingest_queue.QUERY_TIMEOUT_SECONDS", 0.2)
+    runaway = "SELECT sum(a.range * b.range) AS s FROM range(100000) a, range(100000) b"
+    with pytest.raises(ValueError, match="ran for more than 0.2 seconds and was stopped"):
+        query_projects(runaway)
+    assert query_projects("SELECT count(*) AS n FROM projects")[0]["n"] == 15
 
 
 def test_unparseable_date_becomes_null(panel) -> None:

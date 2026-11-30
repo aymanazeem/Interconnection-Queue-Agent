@@ -1,6 +1,9 @@
+import re
+
 import duckdb
 import pytest
 from langchain_core.documents import Document
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -16,6 +19,7 @@ from src.agent import (
     build_agent,
 )
 from src.config import settings
+from src.ingest_pdfs import open_store
 from src.ingest_queue import CREATE_PROJECTS_TABLE, FUEL_MAP, STATUS_MAP
 from src.tools import GROUNDING_FINDINGS, MAX_QUERY_ROWS, query_queue, search_studies
 from tests.openai_stub import StubOpenAI
@@ -348,15 +352,51 @@ def test_search_studies_reports_when_nothing_matches(monkeypatch) -> None:
     assert "no study passages" in result.lower()
 
 
+def test_search_studies_with_a_queue_id_reads_only_that_projects_report(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    store = open_store(DeterministicFakeEmbedding(size=16))
+    store.add_documents(
+        [
+            Document(page_content=f"passage {n} of the {queue_id} study, network upgrades.",
+                     metadata={"queue_id": queue_id, "source": f"{queue_id}.pdf"})
+            for queue_id in ("AC2-093", "AF1-236")
+            for n in range(3)
+        ]
+    )
+    monkeypatch.setattr("src.ingest_pdfs.get_querying_store", lambda: store)
+
+    result = search_studies.invoke({"query": "network upgrades", "queue_id": "AF1-236"})
+    assert result.count("[queue_id AF1-236") == 3
+    assert "AC2-093" not in result
+    padded = search_studies.invoke({"query": "network upgrades", "queue_id": " AF1-236 "})
+    assert padded.count("[queue_id AF1-236") == 3
+    both = search_studies.invoke({"query": "network upgrades"})
+    assert "AC2-093" in both and "AF1-236" in both
+    missing = search_studies.invoke({"query": "network upgrades", "queue_id": "ZZ9-999"})
+    assert "no study passages for queue_id ZZ9-999" in missing
+    assert "query_queue" in missing
+
+
 def test_grounding_findings_are_framed_as_general_research() -> None:
     lowered = GROUNDING_FINDINGS.lower()
     assert "13 percent" in lowered
     assert "75 percent" in lowered
-    assert "70 percent" in lowered
+    assert "94 percent" in lowered
     # framed as background so the model does not read them as facts about a queried project.
     assert "background" in lowered or "general" in lowered
-    # the headline shares are capacity weighted, stated so the agent does not read them as counts.
+    # the headline shares are capacity weighted and national, stated so the agent does not read
+    # them as counts or as PJM figures.
     assert "capacity" in lowered
+    assert "not pjm figures" in lowered
+    # the panel's cost is network upgrades only, so the findings say which research figure matches.
+    assert "closest to cost_per_kw" in lowered
+    # each finding ends by naming its publisher, so the agent can cite it.
+    findings = GROUNDING_FINDINGS.split("\n- ")[1:]
+    assert len(findings) == 4
+    for finding in findings:
+        assert re.search(r"\((Berkeley Lab|FERC)[^()]*\)\.?$", " ".join(finding.split()))
 
 
 def test_system_prompt_carries_the_findings_and_the_withdrawal_caveats() -> None:
@@ -365,9 +405,11 @@ def test_system_prompt_carries_the_findings_and_the_withdrawal_caveats() -> None
     assert "query_queue" in lowered and "search_studies" in lowered
     # the two hard rules from the caveats, never certainty and preliminary costs.
     assert "certainty" in lowered
-    assert "preliminary" in lowered or "upper bound" in lowered
+    assert "preliminary" in lowered
     # comparing a count based share to a capacity share needs the basis called out.
     assert "counting projects" in lowered or "capacity share" in lowered
+    # the research costs and cost_per_kw are in different years' dollars.
+    assert "dollars of its own year" in lowered
 
 
 def test_the_agent_asks_with_reasoning_off_and_both_tools_on_chat_completions(monkeypatch) -> None:

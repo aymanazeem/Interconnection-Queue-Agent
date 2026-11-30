@@ -97,9 +97,15 @@ def get_querying_store() -> Chroma:
     return _querying_store
 
 
-def get_retriever(k: int | None = None) -> VectorStoreRetriever:
-    """Return a retriever over the persisted Chroma store, top k from config if k is None."""
-    return get_querying_store().as_retriever(search_kwargs={"k": k or settings.retrieval_k})
+def get_retriever(k: int | None = None, queue_id: str | None = None) -> VectorStoreRetriever:
+    """Return a retriever over the persisted Chroma store, top k from config if k is None.
+
+    A queue_id limits the search to the chunks of that project's study report.
+    """
+    search_kwargs: dict = {"k": k or settings.retrieval_k}
+    if queue_id:
+        search_kwargs["filter"] = {"queue_id": queue_id}
+    return get_querying_store().as_retriever(search_kwargs=search_kwargs)
 
 
 def embed_new_pdfs(rebuild: bool = False, use_pypdf: bool = False) -> dict[str, float]:

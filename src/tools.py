@@ -71,8 +71,8 @@ Example, the ten most expensive withdrawn solar projects:
   WHERE fuel_type = 'solar' AND is_withdrawn
   ORDER BY cost_per_kw DESC NULLS LAST LIMIT 10
 
-Only SELECT is allowed. The result is capped at a fixed number of rows, so aggregate or add a
-LIMIT when a query could match many projects."""
+Only a single SELECT is allowed, which may start with a WITH clause. The result is capped at a
+fixed number of rows, so aggregate or add a LIMIT when a query could match many projects."""
 
 SEARCH_STUDIES_DESCRIPTION = """\
 Search the narrative PJM interconnection study reports and get back the passages most relevant to a query.
@@ -82,22 +82,32 @@ overload, dollar cost estimates in context, lead times, and cost allocation lang
 the question is why a cost is high, what upgrades a project needs, or how those costs are shared,
 anything the structured panel cannot explain on its own.
 
-Pass a plain language query, not SQL. Each passage comes back tagged with the queue_id and source
-file it was drawn from, so cite those when you use it."""
+Pass a plain language query, not SQL. To search only one project's report, also pass its queue_id
+exactly as query_queue returns it. Leave queue_id out to search every report. Each passage comes back
+tagged with the queue_id and source file it was drawn from, so cite those when you use it."""
 
 GROUNDING_FINDINGS = """\
 General research findings on interconnection withdrawal. Treat these as background knowledge for
 interpreting evidence, not as facts about any specific project in the panel.
 
-- Of the generation capacity in megawatts that requested interconnection between 2000 and 2020,
-  roughly 13 percent was operating by the end of 2025, and about 75 percent withdrew. These are
-  shares of capacity across all fuel types, not counts of projects.
-- In PJM, withdrawn projects had far higher mean interconnection costs than the active fleet.
-  Cost is the dominant driver of withdrawal.
-- Network upgrade costs have averaged around 70 percent of total interconnection costs for
-  recently withdrawn projects.
-- When a high cost project withdraws, its allocated upgrade costs can shift onto later queued
-  projects, which can in turn trigger further withdrawals."""
+- Across the United States, roughly 13 percent of the generation and storage capacity in
+  megawatts that requested interconnection between 2000 and 2020 was operating by the end of 2025,
+  and about 75 percent had withdrawn. These are national shares of capacity across all fuel types,
+  not PJM figures and not counts of projects (Berkeley Lab, Queued Up 2026).
+- In PJM, projects that withdrew from the queue had the highest estimated interconnection costs.
+  For projects whose latest study came out in 2020 to 2022, network upgrades beyond the point of
+  interconnection, the part of the cost closest to cost_per_kw, averaged 563 dollars per kW for
+  withdrawn projects, 227 for projects still being studied and 71 for projects that completed
+  their studies, in 2022 dollars. For withdrawn projects that was 94 percent of their total
+  interconnection cost. Berkeley Lab judges these costs likely a key driver of those withdrawals
+  (Berkeley Lab, Interconnection Cost Analysis in the PJM Territory, 2023).
+- A few very expensive projects pull those averages up. Half the withdrawn projects in those years
+  had a total interconnection cost below 244 dollars per kW, against 85 for projects still being
+  studied and 30 for projects that completed their studies (Berkeley Lab, the same PJM analysis).
+- When a project withdraws, the projects behind it in the queue may need new studies, which can
+  delay them and raise their costs, and the cost of network upgrades it shared with them can shift
+  onto them. FERC finds that this can lead to further, cascading withdrawals (FERC Order No. 2023,
+  paragraphs 47, 49, 793, 798 and 799)."""
 
 
 def _format_rows(rows: list[dict]) -> str:
@@ -135,7 +145,13 @@ def query_queue(sql: str) -> str:
 
 
 @tool(description=SEARCH_STUDIES_DESCRIPTION)
-def search_studies(query: str) -> str:
+def search_studies(query: str, queue_id: str | None = None) -> str:
     """Return the study passages most relevant to a query, each tagged with its project and file."""
-    passages = get_retriever(k=settings.search_k).invoke(query)
+    queue_id = queue_id.strip() if queue_id else None
+    passages = get_retriever(k=settings.search_k, queue_id=queue_id).invoke(query)
+    if not passages and queue_id:
+        return (
+            f"no study passages for queue_id {queue_id}. check it against query_queue, or leave "
+            "queue_id out to search every report. its report may not have been embedded."
+        )
     return _format_passages(passages)
