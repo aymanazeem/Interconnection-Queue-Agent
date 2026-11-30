@@ -6,7 +6,7 @@ prebuilt factory carries the message state and tool routing without a custom gra
 """
 
 from langchain.agents import create_agent
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
@@ -27,6 +27,9 @@ STEP_LIMIT_REPLY = (
     f"the agent stopped at its limit of {RECURSION_LIMIT} steps without an answer. "
     "try a narrower question, for example about one project."
 )
+
+# what the agent reads in place of a result when a tool raised an error.
+FAILED_TOOL_REPLY = "the tool failed, so there is no result."
 
 # a chat session runs on one checkpointer thread, so every turn keys onto the same history.
 CHAT_THREAD_ID = "cli-chat"
@@ -144,4 +147,14 @@ class Conversation:
             result = self._agent.invoke({"messages": [HumanMessage(content=question)]}, self._config)
         except GraphRecursionError:
             return STEP_LIMIT_REPLY
+        except Exception:
+            self._answer_open_tool_calls()
+            raise
         return result["messages"][-1].text
+
+    def _answer_open_tool_calls(self) -> None:
+        """Answer the tool calls a failed turn left open, as the API rejects every later turn otherwise."""
+        messages = self._agent.get_state(self._config).values.get("messages", [])
+        if messages and getattr(messages[-1], "tool_calls", None):
+            replies = [ToolMessage(FAILED_TOOL_REPLY, tool_call_id=call["id"]) for call in messages[-1].tool_calls]
+            self._agent.update_state(self._config, {"messages": replies}, as_node="tools")

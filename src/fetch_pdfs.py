@@ -2,7 +2,7 @@
 
 Reads a small, capped set of queue ids from the panel, builds the two
 candidate PJM study urls for each, and saves whichever one exists to
-data/raw/pdfs/{queue_id}.pdf. Most panel ids have no downloadable study. That is
+data/raw/pdfs/{queue_id}.pdf. Some projects have no study at either url. That is
 normal, so a missing pdf is a quiet skip, not an error.
 
 Panel ids are stored uppercase and hyphenated, for example AC2-115, but the PJM
@@ -44,8 +44,8 @@ REQUEST_TIMEOUT_SECONDS = 60.0
 MAX_FETCH_ATTEMPTS = 3
 RETRY_WAIT_SECONDS = 2
 
-# individual study PDFs exist only for the pre cluster era. the selection takes the most recent
-# projects before the cutoff, ties broken by queue_id so the same sample comes back each run.
+# the selection takes the most recent projects before the cutoff, ties broken by queue_id so the
+# same sample comes back each run.
 CANDIDATE_IDS_SQL = (
     "SELECT queue_id FROM projects "
     "WHERE status IN ('active', 'withdrawn') "

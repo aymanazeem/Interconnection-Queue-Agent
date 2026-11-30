@@ -2,86 +2,163 @@
 
 This file records the main choices behind the agent: what I decided, what I considered instead, the evidence, and what is still uncertain.
 
-## Models: gpt-6-luna with reasoning off
+## Numbers from the panel, reasons from the reports
 
-**Decision.** The agent and the cost extraction both use OpenAI's `gpt-6-luna`.
-- Reasoning is switched off (`reasoning_effort` set to `none`).
-- The temperature, which sets how much randomness the model adds when it picks its words, is 0.
-- Requests go through Chat Completions, the older of OpenAI's two interfaces for sending a conversation to a model. The newer one is the Responses API.
-- Requests ask for OpenAI's standard service tier. OpenAI also sells faster and slower processing at other prices, and a request that doesn't name a tier gets whichever one is set in the OpenAI account's project settings. Naming it keeps the bill at the prices `src/config.py` lists.
-- The study reports are embedded with `text-embedding-3-small`. Embedding turns each passage into a list of numbers, so that passages with similar meaning can be found by search.
+**Decision.** The agent has two tools with separate jobs.
+- `query_queue` runs SQL on the panel, the table of PJM projects. The agent's instructions tell it to take every count, total and cost per kW from here.
+- `search_studies` returns passages from PJM's study reports. They explain the numbers: which upgrades a project needs, how their costs are shared and how long they would take. The instructions tell the agent to treat a dollar figure in a passage as one line of a project's costs, never as its total.
+
+**Why.**
+- A search returns only the 8 passages closest to the question, so it can't count or rank the panel's 7,666 projects. SQL can, exactly.
+- A report spreads its costs over many lines and tables, and a passage often holds just one of them. A model reading passages can mistake one line for the total.
+- Only the reports say why a cost is high.
+
+**Alternatives.**
+- **Passages only**, with the panel's rows stored as passages too. Counts and rankings would depend on which rows a search happened to return.
+- **SQL only.** The agent could give numbers but not explain them.
+- **Whole reports in the model's input.** A report can run to hundreds of pages (AF1-236's system impact study has 206), so every question would cost far more.
+
+**Evidence.** The evaluation checks this split. Its first question must use `query_queue` and not `search_studies`. Once costs have been extracted, two more checks fail an answer that presents one line of a report as the project's total. I haven't run the evaluation yet, because it needs the paid steps first (see the README's limitations).
+
+**Trade-offs.**
+- The panel's costs are only as good as the extraction, which reads passages too.
+- Only the instructions and the evaluation stop the agent quoting a passage's figure as a total. The code doesn't.
+
+## The models: gpt-6-luna with reasoning off
+
+**Decision.** The agent and the cost extraction both use OpenAI's `gpt-6-luna`, and the study reports are embedded with `text-embedding-3-small`. Every request to `gpt-6-luna`:
+- switches its reasoning off (`reasoning_effort` set to `none`);
+- sets the temperature, which controls how much randomness the model adds when it picks its words, to 0;
+- goes through Chat Completions, the older of OpenAI's two interfaces for sending a conversation to a model;
+- asks for OpenAI's standard service tier, the one whose prices `src/config.py` lists. A request that names no tier gets whichever tier the OpenAI account's project settings choose, and other tiers have other prices.
 
 The model names and prices live in `src/config.py`.
 
 **Why.**
-
-- **The jobs suit a small model.** The model has two jobs.
-  - In the extraction, it copies figures from a few passages of a study report into a fixed set of fields. A small, fast model should manage this.
-  - As the agent, it chooses between two tools, writes the database query or the search for each, and writes an answer that cites its evidence. That includes the risk factors that could lead a project to withdraw from the queue. The evaluation questions measure how well it does this.
-- **It is OpenAI's replacement, and the cheapest.** OpenAI names `gpt-6-luna` as the replacement for `gpt-4.1` and `gpt-4.1-mini`, which it shuts down on 14 January 2027. It describes it as its most efficient model for focused, high-volume tasks. OpenAI charges by the token, a chunk of text of a few characters. `gpt-6-luna` costs $0.10 per million input tokens and $0.50 per million output tokens. That makes it the cheapest chat model on OpenAI's price list that isn't scheduled for retirement.
-- **Reasoning off suits these jobs.** `gpt-6-luna` is a reasoning model: unless told otherwise, it thinks in hidden steps before it answers, and those steps are billed as output tokens. Copying figures and querying a table need little of that. OpenAI's advice, when moving work to GPT-6 from a model that doesn't reason, such as `gpt-4.1`, is to keep reasoning off.
-- **It is the only setting the agent can use on Chat Completions.** With reasoning on, `gpt-6-luna` refuses tool calls there, which the agent needs, and it refuses temperature 0.
+- **The jobs suit a small model.** In the extraction, the model copies figures from a few passages into a fixed set of fields. As the agent, it picks a tool, writes a database query or a search, and writes an answer that cites its evidence.
+- **It replaces the retiring models, and it is the cheapest.** OpenAI shut down `gpt-4.1-nano`, the old extraction model, on 23 October 2026, and shuts down `gpt-4.1-mini`, the old agent model, on 14 January 2027. It lists `gpt-6-luna` as the replacement for `gpt-4.1` and `gpt-4.1-mini`. OpenAI charges by the token, a chunk of text a few characters long. At $0.10 per million input tokens and $0.50 per million output tokens, `gpt-6-luna` is the cheapest chat model on OpenAI's price list that isn't due to retire.
+- **Reasoning off suits these jobs.** `gpt-6-luna` is a reasoning model: unless told otherwise, it works through hidden steps before it answers, and they are billed as output tokens. Copying figures and querying a table need little of that. OpenAI advises keeping reasoning off when moving work from a model that doesn't reason, such as `gpt-4.1-mini`.
+- **It is the only setting the agent can use on Chat Completions.** With reasoning on, `gpt-6-luna` refuses tool calls there, which the agent needs, and refuses temperature 0.
 
 **Alternatives.**
-
-- **`gpt-5.6-luna`**, OpenAI's listed replacement for `gpt-4.1-nano`. It costs $0.20 per million input tokens and $1.20 per million output tokens: twice as much for input, 2.4 times as much for output. It is also an older generation.
-- **A larger model**, such as `gpt-6-sol` ($2 and $10 per million) or `gpt-6.1-terra` ($1 and $5). These cost 10 to 20 times as much, for jobs a small model should manage. `gpt-6-sol` works with the same settings once its prices are added to `src/config.py`, but `gpt-6.1-terra` can call tools only through the Responses API. I would switch only if the evaluation shows the small model failing.
-- **Reasoning on at `low`.** OpenAI's [deployment checklist](https://developers.openai.com/api/docs/guides/deployment-checklist.md) suggests `low` when a job is mostly extraction. It adds output tokens and rules out temperature 0. It also blocks the agent's tool calls on Chat Completions, so the agent would have to move to the Responses API. I'd test it for extraction if the extracted figures come out wrong.
-- **The Responses API.** OpenAI recommends it for reasoning with tools. The version of the `langchain-openai` library this project pins can use it with one setting, and newer releases send `gpt-6` tool calls there by themselves. It changes how requests and replies are sent, so it would need its own tests, and it brings nothing while reasoning is off.
+- **`gpt-5.6-luna`,** OpenAI's listed replacement for `gpt-4.1-nano`. It costs $0.20 and $1.20 per million, two to two and a half times as much, and is an older generation.
+- **A larger model,** such as `gpt-6-sol` ($2 and $10 per million) or `gpt-6.1-terra` ($1 and $5). These cost 10 to 20 times as much, for jobs a small model should manage. `gpt-6-sol` works with the same settings once its prices are added to `src/config.py`, but `gpt-6.1-terra` can only call tools through the Responses API. I'd switch only if the evaluation shows the small model failing.
+- **Reasoning on, at `low`.** OpenAI's [deployment checklist](https://developers.openai.com/api/docs/guides/deployment-checklist.md) suggests it for jobs that are mostly extraction. It adds output tokens, rules out temperature 0, and blocks the agent's tool calls on Chat Completions. I'd test it for the extraction if the extracted figures come out wrong.
+- **The Responses API,** OpenAI's newer interface, which it recommends for reasoning with tools. It changes how requests and replies are sent, so it would need its own tests, and it brings nothing while reasoning is off.
 - **`text-embedding-3-large`** for the embeddings, at 6.5 times the price ($0.13 per million). I'd consider it only if search keeps missing the passages that hold the costs.
-- **Turning off cache writes for the extraction.** OpenAI caches long prompts, the text sent to the model, by default, as described under "Free estimates" below. Each extraction prompt is used once, so writing it to the cache only adds a quarter to its input price. A request can switch the writes off. I left them on, because the saving is small at this scale and it would be one more request setting to maintain and test.
+- **Turning off prompt caching for the extraction.** OpenAI keeps the start of any prompt of 1,024 tokens or more in a short-term cache, and bills writing it at $0.125 per million tokens, a quarter more than plain input. Each extraction prompt is used once, so the writes only add cost. I left them on, because a prompt holds at most seven passages of up to 1,000 characters plus the instructions, so for 25 reports the writes add less than a cent.
 
 **Evidence.**
-
-- I read OpenAI's [deprecations page](https://platform.openai.com/docs/deprecations), [pricing page](https://platform.openai.com/docs/pricing), [gpt-6-luna model page](https://platform.openai.com/docs/models/gpt-6-luna), [GPT-6 guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra), [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching), [deployment checklist](https://developers.openai.com/api/docs/guides/deployment-checklist.md) and [Chat Completions reference](https://platform.openai.com/docs/api-reference/chat/create) on 28 November 2026.
-- Offline tests check that the requests carry the settings above: reasoning off, temperature 0, the standard service tier, sent to Chat Completions and, for the agent, both tools.
+- I read OpenAI's [deprecations page](https://developers.openai.com/api/docs/deprecations), [pricing page](https://developers.openai.com/api/docs/pricing), [gpt-6-luna model page](https://platform.openai.com/docs/models/gpt-6-luna), [GPT-6 guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra), [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching), [deployment checklist](https://developers.openai.com/api/docs/guides/deployment-checklist.md) and [Chat Completions reference](https://platform.openai.com/docs/api-reference/chat/create) on 28 November 2026.
+- Offline tests check that every request carries the settings above, and that the agent's requests include both tools.
 
 **Uncertain.**
-
-- **Extraction accuracy.** I measure how accurately `gpt-6-luna` reads costs from these reports by comparing the costs it extracts for three projects with the figures I read from their study reports by hand.
-- **Answer quality.** Whether the agent picks the right tool, writes a correct query and grounds its answer in the evidence is measured by the evaluation questions (`make eval`).
+- **How well it works.** I haven't yet run the paid steps with `gpt-6-luna`. I'll check the extraction by comparing the costs it extracts for three projects (AC2-093, AF1-236 and AF2-353) with the figures I read from their reports by hand. The evaluation questions (`make eval`) check whether the agent picks the right tool, writes a correct query and grounds its answer in the evidence.
 - **Repeatability.** Temperature 0 makes answers less random, but not identical from run to run.
-- **Free estimates.** The estimate before an extraction run is rough. It counts the tokens in the first project's prompt and assumes every project's prompt is that long. It allows a fixed amount for each reply, and leaves out the description of the reply's fields that goes with each request.
-  - **Counting tokens.** The `tiktoken` library, which counts tokens offline, has no entry for `gpt-6-luna`. So the estimate counts them with `o200k_base`, the way of splitting text into tokens that `tiktoken` uses for OpenAI's `gpt-4o`, `gpt-4.1` and `gpt-5` models.
-  - **Pricing them.** OpenAI keeps the start of any prompt of 1,024 tokens or more in a cache, a short-term store that makes a repeat of the same text cheaper. It bills tokens written to the cache at $0.125 per million and tokens read back from it at $0.01, against $0.10 for plain input. The estimate prices every prompt token at the write rate, since each project's prompt is new.
-  - **Paid runs** report the token counts OpenAI measured, and price the cached tokens at their own rates.
+- **The cost estimates.** The estimate before an extraction run counts the tokens in the first project's prompt and assumes every prompt is that long. It allows a fixed amount for each reply, and leaves out the description of the reply's fields that goes with each request. The `tiktoken` library, which counts tokens offline, doesn't know `gpt-6-luna`, so the count uses `o200k_base`, the encoding `tiktoken` uses for `gpt-4o`, `gpt-4.1` and `gpt-5`. The estimate prices every prompt token at the cache-write rate, since each prompt is new. Paid runs report the tokens OpenAI measured, and price cached tokens at their own rates.
 
-## The agent's database queries cannot reach files
+## A pinned copy of Berkeley Lab's data
 
-**Decision.** The agent answers questions with SQL, a language for querying tables, that it writes itself. Every such query runs on a read-only connection to the queue database, with DuckDB's external access switched off (`enable_external_access = false`). DuckDB is the database that holds the table.
+**Decision.** The panel is built from one release of Berkeley Lab's queue spreadsheet: the Queued Up 2026 file, with queues to the end of 2025. `src/config.py` holds its address and its SHA-256 checksum, a fingerprint of the exact file. `make data` downloads it and checks the fingerprint. `make panel` refuses a spreadsheet that doesn't match. To build from another copy, name it with `python -m src.ingest_queue --file <path>`.
+
+**Why.** Every number in the README must come from a known copy of the data. The check also catches a download that broke part way, or a file Berkeley Lab has since replaced.
+
+**Alternatives.**
+- **Always the newest release.** Results would change without warning.
+- **PJM's live queue, through gridstatus, as the default.** It changes whenever PJM updates it, needs a PJM key, and PJM's terms apply. It is available with `python -m src.ingest_queue --source gridstatus`.
+- **Committing the spreadsheet.** Its CC BY 4.0 licence allows that, with credit, but the file is about 16 MB, and a pinned download gives the same copy.
+
+**Evidence.** Tests check that a download with another fingerprint is refused and not kept, that a download that breaks part way leaves nothing behind, and that the panel build refuses a spreadsheet that isn't the pinned one.
+
+**Trade-off.** When Berkeley Lab publishes a new release, the address and fingerprint have to be updated by hand, and the README's figures recalculated.
+
+## The agent's database queries can't reach files
+
+**Decision.** The agent writes its own SQL. `query_queue` only runs a single statement that starts with `SELECT`, on a read-only connection to the panel, with DuckDB's external access switched off (`enable_external_access = false`).
+
+**Why.**
+- Text in a study report could steer the agent. This is called prompt injection.
+- By default, DuckDB's SQL can read files and web addresses. For example, `SELECT * FROM read_text('.env')` returns the file that holds the OpenAI key.
+- With external access off, every function that reads a file or the web fails, and ordinary queries on the panel still work.
+
+**Alternatives.**
+- **A list of allowed tables and functions.** DuckDB has many functions that read files, so such a list is easy to get wrong.
+- **A fresh in-memory copy of the panel for each query.** It only helps if external access is also off, and then the copy adds nothing.
+- **Keeping the key somewhere other than `.env`.** That protects the key, but not other files.
+
+**Evidence.**
+- Tests check that `read_text`, `read_csv` and a quoted file path are refused.
+- On 30 November 2026 I also tried `read_blob`, `read_csv_auto`, `sniff_csv`, the JSON and Parquet readers, `glob`, a file read wrapped in `query()`, and a web address through the agent's query function. DuckDB refused each one. `INSTALL` was refused because it isn't a `SELECT`.
+- The evaluation's own queries work within these limits.
+
+**Trade-offs.**
+- The agent can't read any outside file, even a harmless one. It never needs to.
+- The check also refuses a query that starts with `WITH`, a common way to write a query in steps.
+
+## Rebuilding the panel keeps the extracted costs
+
+**Decision.** The table of figures extracted from the reports, `study_extracts`, is created with the panel and survives a rebuild. Each rebuild recalculates every project's `cost_per_kw` from it, using the same ratio as the extraction step: the network upgrade total, divided by the megawatts the study assessed, or by the project's capacity in the panel if the study gives none or gives zero.
+
+**Why.** The extraction skips projects it has already done, so it doesn't pay twice for a report. Without this, rebuilding the panel would blank every cost, and the extraction would skip those projects unless run again with `--rebuild`, at a cost.
+
+**Alternatives.**
+- **Extracting again after every rebuild.** It costs money, and a model's answers can vary between runs.
+- **Keeping the cost only in `study_extracts`**, and joining the two tables in every query. That changes the table the agent's tool describes, and makes every cost question more complex.
+- **Recalculating in Python, by calling the extraction code.** The panel module would then depend on the extraction module, which already depends on it.
+
+**Evidence.** A test rebuilds the panel after extracting three projects and checks that their costs come back unchanged, whether the study gives its megawatts, omits them or gives zero.
+
+**Trade-off.** The ratio is written twice, once in Python and once in SQL. That test keeps the two in step.
+
+## The chat page
+
+**Decision.** Alongside the terminal chat, the agent has a chat page in the browser, started with `make app`.
+- A small web server, built with [Starlette](https://starlette.dev/) and run by Uvicorn, serves one page. The page has its own CSS and JavaScript and loads nothing from anywhere else.
+- The server listens only on this computer, at `127.0.0.1`, and answers only requests addressed to `127.0.0.1` or `localhost`.
+- Each browser tab keeps its own conversation, so a follow-up question carries the earlier ones, as in the terminal chat. The server keeps the 20 most recent conversations in memory.
+- The agent writes its answers in Markdown, a plain-text format for bold, lists and tables. The server turns them into HTML with `markdown-it-py`, with raw HTML and images switched off.
+- A dry run, the default, sends nothing to the model and so costs nothing. In a dry run the header says so, and every question gets a short reply that says how to get real answers.
 
 **Why.**
 
-- **The study text could steer the agent.** The agent reads passages from study reports, and a passage could contain text written to steer it, known as prompt injection.
-- **By default, DuckDB's SQL can read files and web addresses.** For example, `read_text('.env')` returns the file that holds the OpenAI key.
-- **With external access off, every file and network function fails.** Normal queries on the table still work.
+- **Answers are easier to read on a page.** They often hold tables and lists, which are hard to follow in a terminal.
+- **No one else should be able to spend on the OpenAI API key.** The server listens on `127.0.0.1` only, so other computers on the network can't reach it. A website open in the same browser can still send requests to it, and two things stop that:
+  - The server refuses requests addressed to any other name. This blocks DNS rebinding, a trick where a website points its own name at this computer to get round the browser's rules.
+  - It accepts questions only as JSON. Before a page on another site can send JSON, the browser asks the server for permission ([MDN on CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)), and this server never gives it.
+- **Text from a study report must not be able to change the page.** The agent reads passages from study reports, and a passage could hold text written to steer it, known as prompt injection, which could end up in an answer.
+  - Raw HTML in an answer shows as plain text, and an image shows as a link rather than being fetched.
+  - A content security policy, a header that tells the browser what the page may load, lets the page load only its own files.
+  - Another header stops the browser looking up the address of a link before it is clicked, which would tell the site behind the link that the answer had been shown.
+  - So an answer can't run code on the page, and the browser contacts no other site unless you click a link in the answer.
+- **It adds one package.** Starlette is the only new one. Uvicorn and `markdown-it-py` were already installed because Chroma, the database that holds the study report passages, needs them, and they are now pinned.
 
 **Alternatives.**
 
-- **Checking each query against a list of allowed tables and functions.** DuckDB has many functions that read files, so a list like this is easy to get wrong.
-- **Copying the table into a fresh in-memory database for each query.** That only helps if external access is also off, and then the copy adds nothing.
-- **Keeping the key out of the environment.** That protects the key but not other files.
+- **Streamlit or Gradio**, Python libraries that build a chat page in a few lines. Both bring many packages and their own layout and styling, which is more than this page needs. Both also send usage statistics to their makers unless that is switched off ([Streamlit's settings](https://docs.streamlit.io/develop/api-reference/configuration/config.toml), [Gradio's settings](https://github.com/gradio-app/gradio/blob/main/guides/04_additional-features/10_environment-variables.md)).
+- **FastAPI**, which is built on Starlette. It adds request checking and documentation pages, which a few small routes don't need.
+- **A desktop window with Tkinter**, Python's built-in toolkit for windows. It needs no new package, but it can't show tables or formatted answers without a lot of extra code.
+- **The terminal chat only.** It stays, and the page uses the same `Conversation` class.
 
 **Evidence.**
 
-- Tests check that `read_text`, `read_csv` and a quoted file path are refused.
-- A separate review tried the other ways DuckDB offers to reach files and the web, and every one was refused. They included `read_blob`, the JSON and Parquet readers, `glob`, `query()`, installing an extension and web addresses.
-- The queries the evaluation uses still work.
+- Offline tests, with the model mocked, check that:
+  - each tab keeps its own conversation, through the real agent;
+  - a conversation carries on after one of the agent's tools fails;
+  - a follow-up in a conversation the app no longer holds gets a message saying the chat has ended;
+  - malformed requests, and requests addressed to another name, are refused before any conversation starts, and the browser is never told that another site may send questions;
+  - raw HTML, images and `javascript:` links in an answer don't survive, while a table keeps its column alignment;
+  - the page sends its security headers;
+  - a failed answer shows a short reason on the page, with the details in the terminal;
+  - the page won't start with `DRY_RUN=false` and no key, listens on `127.0.0.1` only, and stops on Ctrl+C without printing an error.
+- I used it in Google Chrome 158, driven by Playwright, at laptop and phone widths and in the dark colour scheme. I ran it in dry run, and with a stand-in for the agent that makes no API call. These all worked:
+  - the suggested questions, and typed questions sent with Enter;
+  - Shift+Enter for a new line, with the box growing to fit;
+  - a long answer opening at its start, below its question, with the table's columns aligned;
+  - New chat;
+  - the messages for a refused question, for a stopped server and for a chat that ended when the app restarted, which put the question back in the box to send again.
 
-**Trade-off.** The agent can't read any outside file, even a harmless one. It never needs to, because everything it queries is in the table.
+**Trade-offs.**
 
-## Rebuilding the queue table keeps the extracted costs
-
-**Decision.**
-- The table of extracted study figures (`study_extracts`) is created along with the queue table and survives a rebuild.
-- Each rebuild recalculates every project's `cost_per_kw` from it. It uses the same ratio as the extraction step: the network upgrade total, divided by the megawatts the study assessed, or by the project's capacity in the queue data if the study gives none.
-
-**Why.** The extraction skips projects it has already done, so it doesn't pay twice for the same study. Without this step, rebuilding the queue table would leave every cost blank, and the extraction would never fill them in again.
-
-**Alternatives.**
-
-- **Extracting again after every rebuild.** It costs money, and a model's answers can vary between runs.
-- **Keeping the cost only in `study_extracts` and joining the two tables in every query.** That changes the table the agent's query tool describes, and makes every cost question more complex.
-- **Recalculating in Python by calling the extraction code.** The queue-building module would then depend on the extraction module, which already depends on it.
-
-**Trade-off.** The ratio is written twice, in Python and in SQL. A test checks that both give the same costs, whether the study gives its megawatts, omits them or gives zero.
+- Conversations live in memory, as with the terminal chat. Reloading the page starts a new one, and after the app restarts, a follow-up question asks you to start a new chat.
+- The page shows "Thinking…" until the whole answer is ready, rather than showing it word by word as the model writes.
+- Starting a new chat while an answer is on its way drops that answer from the page, but the agent still finishes it, and with `DRY_RUN=false` it is still paid for.

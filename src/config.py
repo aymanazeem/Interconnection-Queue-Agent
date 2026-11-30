@@ -21,11 +21,11 @@ PLACEHOLDER_API_KEY = "sk-your-key-here"
 
 # openai list prices in dollars per million tokens, keyed by model so a model swap picks up the
 # right price with no change in the calling code. standard tier, from
-# https://platform.openai.com/docs/pricing as of 28 November 2026. gpt-6-luna caches any prompt of
-# 1,024 tokens or more by default, and bills cached tokens at their own rates: cache_write for a
-# prompt written with the default 30 minute lifetime, cache_read for one read back
-# (https://developers.openai.com/api/docs/guides/prompt-caching). it charges more for prompts over
-# 272,000 input tokens, far beyond any request here. the embedding model bills input only.
+# https://developers.openai.com/api/docs/pricing as of 28 November 2026. gpt-6-luna caches any
+# prompt of 1,024 tokens or more by default, and bills cached tokens at their own rates:
+# cache_write for a prompt written with the default 30 minute lifetime, cache_read for one read
+# back (https://developers.openai.com/api/docs/guides/prompt-caching). it charges more for prompts
+# over 272,000 input tokens, far beyond any request here. the embedding model bills input only.
 MODEL_PRICES: dict[str, dict[str, float]] = {
     "gpt-6-luna": {"input": 0.10, "cache_read": 0.01, "cache_write": 0.125, "output": 0.50},
     "text-embedding-3-small": {"input": 0.02, "output": 0.00},
@@ -137,8 +137,8 @@ class Settings(BaseSettings):
     )
     pdf_fetch_delay_seconds: float = 1.0
 
-    # pjm switched to the cluster cycle process on this date. projects from it onward have no
-    # individual study PDF at these URLs, so the fetch selection only considers earlier ones.
+    # pjm's AG2 queue window opened on this date. none of the AG2 or later projects checked has a
+    # study PDF at the fetch urls, so the fetch selection only considers earlier ones.
     pdf_study_cutoff: date = date(2020, 10, 1)
 
     # chunking for the PDF ingester.
@@ -148,6 +148,9 @@ class Settings(BaseSettings):
     # open ended questions, so it reads wider to catch cost summary lines, search_k.
     retrieval_k: int = 5
     search_k: int = 8
+
+    # the chat page's port on this machine, http://127.0.0.1:8000 by default.
+    app_port: int = 8000
 
     # the single root every path below derives from.
     data_dir: Path = REPO_ROOT / "data"
@@ -216,3 +219,14 @@ def require_key_for_paid_run() -> None:
         raise SystemExit(
             "DRY_RUN is false but there is no real OpenAI key, put your own key in OPENAI_API_KEY in .env"
         )
+
+
+# the chat page listens on this machine only, so no other computer can send it questions that
+# spend on the key. it is fixed here rather than a setting for that reason.
+APP_HOST = "127.0.0.1"
+# a longer question is refused before it reaches the model.
+MAX_QUESTION_CHARS = 2000
+# the page keeps one conversation per browser tab in memory and drops the oldest past this many.
+MAX_CHAT_SESSIONS = 20
+# the chat page's html, css and javascript.
+STATIC_DIR = REPO_ROOT / "src" / "static"

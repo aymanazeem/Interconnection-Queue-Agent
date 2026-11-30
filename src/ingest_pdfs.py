@@ -1,8 +1,8 @@
 """Chunk PJM study PDFs, embed them, and store the vectors in Chroma.
 
-Loads with PyMuPDF by default, since it renders the cost tables in these studies as
-markdown rather than flattening them to plain text, which keeps the numbers readable.
-PyPDFLoader is kept as a fallback for a file PyMuPDF cannot parse.
+Loads with PyMuPDF by default, which keeps each page's text and adds every table it finds
+as markdown, so a cost line and its amount stay on one row. --loader pypdf uses PyPDF
+instead, for when PyMuPDF cannot parse a file.
 """
 
 import argparse
