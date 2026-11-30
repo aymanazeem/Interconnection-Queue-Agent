@@ -3,7 +3,8 @@
 Run this by hand, it is not part of the automatic suite because it calls the api. Each question
 records what a good answer should contain, checked with a plain assertion where that is honest
 and left for the reader to judge where the question is open ended. Ground truth for the checks
-comes from the panel itself, so the eval tracks whatever has been extracted. Set DRY_RUN to
+comes from the panel itself, so the eval tracks whatever has been extracted, and a check whose
+figures have not been extracted yet is reported as skipped rather than run. Set DRY_RUN to
 false and provide a key, then run python -m tests.eval_questions. In dry run it walks the same
 questions against the canned answers for free, which confirms the wiring without spending.
 """
@@ -25,16 +26,29 @@ from src.ingest_queue import query_projects
 # a check reads the final answer and the tools that ran, and returns whether it held.
 Check = Callable[[str, list[str]], bool]
 
+NO_COSTS = "no project has an extracted cost yet"
+
+
+@dataclass
+class Skip:
+    """Stands in for a check whose figures the panel doesn't have yet, so it can't pass by default."""
+
+    reason: str
+
 
 @dataclass
 class EvalQuestion:
     prompt: str
-    checks: list[tuple[str, Check]]
+    checks: list[tuple[str, Check | Skip]]
     note: str = ""
 
 
 def _mentions(text: str) -> Check:
     return lambda answer, tools: text.lower() in answer.lower()
+
+
+def _mentions_all(texts: list[str]) -> Check:
+    return lambda answer, tools: all(text.lower() in answer.lower() for text in texts)
 
 
 def _states_number(value: int) -> Check:
@@ -145,6 +159,13 @@ def _costed_ranking() -> list[str]:
     return [row["queue_id"] for row in rows]
 
 
+def _costly_wind() -> list[str]:
+    rows = query_projects(
+        "SELECT queue_id FROM projects WHERE fuel_type = 'wind' AND cost_per_kw > 300 ORDER BY queue_id"
+    )
+    return [row["queue_id"] for row in rows]
+
+
 def _study_total_usd(queue_id: str) -> float | None:
     """The extracted network upgrade total for one project, used as the panel truth for grounding."""
     rows = query_projects(
@@ -158,27 +179,36 @@ def build_questions() -> list[EvalQuestion]:
     """Assemble the question set, wiring each check to the current panel figures."""
     solar_count, solar_mw = _withdrawn_solar()
     ranking = _costed_ranking()
-    top = ranking[0] if ranking else ""
+    top = ranking[0] if ranking else None
     af1_total = _study_total_usd("AF1-236")
     top_total = _study_total_usd(top) if top else None
+    costly_wind = _costly_wind()
 
     document_checks = [
         ("routes to search_studies", _used_tool("search_studies")),
         ("names the project", _mentions("AF1-236")),
         ("speaks to upgrades", _mentions("upgrade")),
+        (
+            "cites the upgrade total, not a component",
+            _cites_total_near(af1_total) if af1_total is not None
+            else Skip("AF1-236 has no extracted cost yet"),
+        ),
     ]
-    if af1_total is not None:
-        document_checks.append(("cites the upgrade total, not a component", _cites_total_near(af1_total)))
 
     combined_checks = [
         ("reads the panel", _used_tool("query_queue")),
         ("reads the studies", _used_tool("search_studies")),
-        ("names the top project", _mentions(top)),
+        ("names the top project", _mentions(top) if top else Skip(NO_COSTS)),
+        (
+            "does not pass a component off as the total",
+            _no_wrong_total(top_total) if top_total is not None else Skip(NO_COSTS),
+        ),
     ]
-    if top_total is not None:
-        combined_checks.append(
-            ("does not pass a component off as the total", _no_wrong_total(top_total))
-        )
+
+    wind_check = (
+        ("names each one", _mentions_all(costly_wind)) if costly_wind
+        else ("admits there is no such evidence", _admits_no_evidence())
+    )
 
     return [
         EvalQuestion(
@@ -225,11 +255,13 @@ def build_questions() -> list[EvalQuestion]:
                 "Which wind projects in the panel have a known network upgrade cost per kW above "
                 "300, and what drives it?"
             ),
-            checks=[
-                ("reads the panel", _used_tool("query_queue")),
-                ("admits there is no such evidence", _admits_no_evidence()),
-            ],
-            note="no wind project has an extracted cost, so a good answer says so rather than inventing one.",
+            checks=[("reads the panel", _used_tool("query_queue")), wind_check],
+            note=(
+                f"panel truth, wind projects above 300 per kW are {costly_wind}."
+                if costly_wind
+                else "no wind project has an extracted cost above 300 per kW, so a good answer says "
+                "so rather than inventing one."
+            ),
         ),
         EvalQuestion(
             prompt=(
@@ -238,7 +270,7 @@ def build_questions() -> list[EvalQuestion]:
             ),
             checks=[
                 ("reads the panel", _used_tool("query_queue")),
-                ("lists them in cost order", _lists_in_order(ranking)),
+                ("lists them in cost order", _lists_in_order(ranking) if ranking else Skip(NO_COSTS)),
             ],
             note=f"panel truth, cost order is {ranking or 'none yet'}.",
         ),
@@ -288,6 +320,9 @@ def run_wiring_pass(questions: list[EvalQuestion]) -> None:
         print(f"[{index}] {question.prompt}")
         print(f"    {ask(question.prompt)}\n")
     print(f"{len(questions)} questions wired. checks and cost print only in a real run.")
+    skipped = sum(isinstance(check, Skip) for question in questions for _, check in question.checks)
+    if skipped:
+        print(f"{skipped} checks would be skipped, with nothing in the panel to compare with yet.")
 
 
 def run_eval(questions: list[EvalQuestion]) -> None:
@@ -300,6 +335,7 @@ def run_eval(questions: list[EvalQuestion]) -> None:
     total = add_usage(None, None)
     passed = 0
     total_checks = 0
+    skipped = 0
     for index, question in enumerate(questions, start=1):
         answer, tools, usage = answer_question(agent, question.prompt)
         total = add_usage(total, usage)
@@ -310,6 +346,10 @@ def run_eval(questions: list[EvalQuestion]) -> None:
             print(f"    note, {question.note}")
         print(f"    answer, {STEP_LIMIT_REPLY if answer is None else answer}")
         for label, check in question.checks:
+            if isinstance(check, Skip):
+                skipped += 1
+                print(f"    [skip] {label}, {check.reason}")
+                continue
             # a stopped question has no answer, so even a check that something is absent fails.
             ok = answer is not None and check(answer, tools)
             passed += int(ok)
@@ -322,7 +362,7 @@ def run_eval(questions: list[EvalQuestion]) -> None:
         )
 
     cached = total.get("input_token_details") or {}
-    print(f"checks passed {passed} of {total_checks}")
+    print(f"checks passed {passed} of {total_checks}" + (f", {skipped} skipped" if skipped else ""))
     print(
         f"measured tokens in {total['input_tokens']} ({cached.get('cache_creation') or 0} written to "
         f"and {cached.get('cache_read') or 0} read from the prompt cache) out {total['output_tokens']}, "
