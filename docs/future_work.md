@@ -13,8 +13,6 @@ Changes I plan or propose, starting with the most urgent.
 - **Compare the extracted costs with Berkeley Lab's.** Its [PJM cost data](https://eta-publications.lbl.gov/sites/default/files/pjm_costs_2022_clean_data.xlsx) has costs read by hand for 1,127 projects, including AF1-236 and 13 of the default 25. `python -m src.extract --validate` looks for these costs in the Queued Up spreadsheet, which doesn't have them, so it never compares anything.
 - **Settle the cost definition.** Either match Berkeley Lab's (every cost except attachment facilities, divided by nameplate capacity, in 2022 dollars) or keep mine and show the difference.
 - **Check which megawatts the extraction copies.** AC2-093's report gives 675 MW of output, of which PJM counts 429.4 MW as capacity. Its cost per kW depends on which one the model takes.
-- **Count queue age to a fixed date,** such as the end of the data, or the date a project withdrew or started operating.
-- **Give coal, nuclear, oil and diesel fuel types of their own.** Berkeley Lab labels 138 of the panel's projects coal, 77 nuclear, 53 oil and 24 diesel, and the panel counts them all as "other".
 - **Compare PDF readers.** On my laptop, PyMuPDF took about 140 seconds to read AG1-321's 65-page report with its tables added in Markdown, a simple text format, and gave 365,148 characters. Without the Markdown tables it took under half a second and gave 133,495. I haven't measured whether the tables help the extraction.
 - **Move off `langchain-community`,** which provides the PDF readers and is [no longer actively maintained](https://github.com/langchain-ai/langchain-community/issues/674).
 - **Let `search_studies` search one project's report,** so a question about one project doesn't bring back passages from others.

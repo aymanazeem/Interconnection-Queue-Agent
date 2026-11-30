@@ -21,7 +21,9 @@ from src.ingest_queue import query_projects
 # tool hands back whatever the query itself asks for.
 MAX_QUERY_ROWS = 50
 
-QUERY_QUEUE_DESCRIPTION = """\
+DATA_END = f"{settings.lbnl_data_end.day} {settings.lbnl_data_end:%B %Y}"
+
+QUERY_QUEUE_DESCRIPTION = f"""\
 Run a read only SQL SELECT against the interconnection queue panel and get the matching rows back.
 
 Use this for anything about which projects exist and their structured facts, capacity, fuel,
@@ -38,15 +40,24 @@ There is one main table, projects, with these columns:
   request_date (date, when the project entered the queue),
   in_service_date (date, the proposed online date from the interconnection request, which can be
     revised during the interconnection process; it is not the date the project began operating),
+  withdrawn_date (date, the withdrawal date the data records; it can be missing for a withdrawn
+    project and present for one that isn't, so use status to tell whether a project withdrew),
+  operational_date (date, the date the data records the project began operating; it can be
+    missing for an operating project and present for one that isn't, so use status to tell
+    whether a project is operating),
   county (text),
   state (text),
   poi (text, the point of interconnection),
   cost_per_kw (double, network upgrade cost per kW, null when no study was extracted),
-  queue_age_days (integer),
+  queue_age_days (integer, the days from request_date until the project withdrew or began
+    operating, or for a project still in the queue, until the end of the data, which is
+    {DATA_END} for Berkeley Lab's workbook and the download day for PJM's live queue; null when
+    request_date or that end date is missing, or the end date comes before request_date),
   is_withdrawn (boolean).
 
 status is one of active, withdrawn, operational, suspended, other.
-fuel_type is one of solar, wind, storage, solar+storage, gas, hydro, other.
+fuel_type is one of solar, wind, storage, solar+storage, gas, hydro, coal, nuclear, oil, diesel,
+other.
 
 A second table, study_extracts, holds the figures behind cost_per_kw, keyed by queue_id, with
 columns studied_mw, poi, commercial_probability, total_network_upgrade_cost_usd,
