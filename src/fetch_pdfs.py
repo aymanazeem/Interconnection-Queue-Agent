@@ -4,9 +4,10 @@ Picks active and withdrawn projects from the panel, most recent first, from the
 queue windows that have study reports. For each it builds the two candidate PJM
 study urls and saves whichever one exists to data/raw/pdfs/{queue_id}.pdf, until
 max_pdfs of them are on disk or it has tried pdf_candidates_per_report projects for
-each report it wants. Some projects have no study at either url. That is normal, so
-the fetch moves on to the next project. If PJM's site can't be reached, or answers
-with a server error, it stops.
+each report it wants. Some projects have no study at either url, and PJM answers 404
+for those. That is normal, so the fetch moves on to the next project. If PJM's site
+can't be reached, or gives any other error, such as a refusal or a server error, it
+stops.
 --ids fetches named projects instead.
 
 Panel ids are stored uppercase and hyphenated, for example AC2-115, but the PJM
@@ -41,6 +42,9 @@ FEASIBILITY_STUDY_URL = (
 
 # the pdf file signature, used to reject html error pages that answer with a 200.
 PDF_MAGIC = b"%PDF"
+# pjm answers 404 for a report it doesn't have. any other error, such as a refusal, a rate limit
+# or a server error, says nothing about whether the report exists, so it stops the fetch instead.
+NO_REPORT_STATUSES = {404, 410}
 
 # fetch tuning. retries cover transient connection drops, not missing files. the timeout is
 # generous because pjm's file server is slow and some studies run to several MB.
@@ -89,7 +93,7 @@ def window_order(window: str) -> tuple[int, str, int]:
 
 def select_candidate_queue_ids(limit: int) -> list[str]:
     """Return up to limit active and withdrawn projects from the windows with reports, newest first."""
-    last = window_order(settings.pdf_last_window.upper())
+    last = window_order(settings.pdf_last_window)
     eligible = [
         row["queue_id"]
         for row in query_projects(CANDIDATE_IDS_SQL)
@@ -107,11 +111,9 @@ def select_candidate_queue_ids(limit: int) -> list[str]:
 def _get_pdf_bytes(client: httpx.Client, url: str) -> bytes | None:
     """Fetch one url and return its bytes only when the response is actually a pdf."""
     response = client.get(url)
-    # a server error says nothing about whether the report exists, so it isn't a miss.
-    if response.status_code >= 500:
-        response.raise_for_status()
-    if response.status_code != 200:
+    if response.status_code in NO_REPORT_STATUSES:
         return None
+    response.raise_for_status()
     if not response.content.startswith(PDF_MAGIC):
         return None
     return response.content
@@ -120,7 +122,7 @@ def _get_pdf_bytes(client: httpx.Client, url: str) -> bytes | None:
 DOWNLOADED = "downloaded"
 ALREADY_DOWNLOADED = "already downloaded"
 NO_REPORT = "no report found"
-PJM_UNAVAILABLE = "couldn't get an answer from PJM's site"
+PJM_UNAVAILABLE = "couldn't check PJM's site"
 NOT_IN_PANEL = "not in the panel"
 
 
@@ -132,11 +134,20 @@ def fetch_study_pdf(queue_id: str, client: httpx.Client) -> str:
     for url in build_study_urls(queue_id):
         try:
             content = _get_pdf_bytes(client, url)
-        except httpx.HTTPError:
+        except httpx.HTTPStatusError as error:
+            response = error.response
+            print(f"PJM's site answered {response.status_code} {response.reason_phrase} for {url}")
+            return PJM_UNAVAILABLE
+        except httpx.HTTPError as error:
+            print(f"PJM's site gave no answer for {url} ({type(error).__name__})")
             return PJM_UNAVAILABLE
         time.sleep(settings.pdf_fetch_delay_seconds)
         if content is not None:
-            destination.write_bytes(content)
+            # written beside the destination and moved into place once whole, so an interrupted
+            # write never leaves part of a report that a later run would count as downloaded.
+            partial = destination.with_name(destination.name + ".part")
+            partial.write_bytes(content)
+            partial.replace(destination)
             return DOWNLOADED
     return NO_REPORT
 
@@ -232,7 +243,10 @@ def main() -> None:
         summary = verify_local_pdfs()
         print(f"checked {summary['checked']}, readable {summary['readable']}")
         return
-    print(summarise(fetch_named(args.ids) if args.ids else fetch_all(settings.max_pdfs)))
+    counts = fetch_named(args.ids) if args.ids else fetch_all(settings.max_pdfs)
+    print(summarise(counts))
+    if counts.get(PJM_UNAVAILABLE):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

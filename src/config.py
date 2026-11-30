@@ -6,11 +6,12 @@ paths derive from a single data root, so the data tree can be relocated by chang
 one value.
 """
 
+import re
 from datetime import date
 from pathlib import Path
 
 from langchain_core.messages.ai import UsageMetadata
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # repo root sits one level above this file.
@@ -206,6 +207,18 @@ class Settings(BaseSettings):
     @property
     def sample_study_pdf(self) -> Path:
         return self.fixtures_dir / "sample_study.pdf"
+
+    @field_validator("pdf_last_window")
+    @classmethod
+    def _read_queue_window(cls, value: str) -> str:
+        # a window is letters with at most one digit, such as T or AG1, so a typo such as AG 1 is
+        # refused rather than quietly moving the cutoff.
+        window = value.strip().upper()
+        if not re.fullmatch(r"[A-Z]+\d?", window):
+            raise ValueError(
+                f"PDF_LAST_WINDOW should name a PJM queue window, such as AG1, not {value!r}"
+            )
+        return window
 
     def model_post_init(self, _context: object) -> None:
         # create the writable output dirs on load so later stages do not have to.

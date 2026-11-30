@@ -1,6 +1,7 @@
 import shutil
 import sys
 import time
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import httpx
@@ -132,16 +133,25 @@ def test_selection_keeps_to_the_windows_with_reports_whatever_the_dates(
     assert select_candidate_queue_ids(10) == ["AG1-462", "AG1-010", "AF2-020", "T179"]
 
 
-def test_the_last_window_setting_is_read_in_any_case(tmp_path, monkeypatch) -> None:
+def test_the_last_window_setting_moves_the_cutoff(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(settings, "pdf_last_window", "ag1")
+    monkeypatch.setattr(settings, "pdf_last_window", "AF2")
     _build_panel(
         [
-            _study_era_row("AG2-001", "2020-10-01", "active"),
             _study_era_row("AG1-010", "2020-09-30", "active"),
+            _study_era_row("AF2-020", "2019-12-01", "active"),
         ]
     )
-    assert select_candidate_queue_ids(10) == ["AG1-010"]
+    assert select_candidate_queue_ids(10) == ["AF2-020"]
+
+
+def test_projects_that_applied_the_same_day_are_taken_in_queue_id_order(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    ids = [f"AG1-{n:03d}" for n in range(1, 7)]
+    _build_panel([_study_era_row(queue_id, "2020-09-30", "active") for queue_id in reversed(ids)])
+    assert select_candidate_queue_ids(3) == ids[:3]
 
 
 def test_selection_respects_the_cap(tmp_path, monkeypatch) -> None:
@@ -245,9 +255,28 @@ def test_a_report_at_the_second_address_is_downloaded(pjm, sandbox) -> None:
 def test_a_missing_report_or_a_web_page_in_its_place_is_no_report(pjm, sandbox) -> None:
     impact_url, _ = build_study_urls("AG1-002")
     pjm.pages[impact_url] = (200, b"<html>no such report</html>")
-    assert fetch_study_pdf("AG1-001", httpx.Client()) == NO_REPORT
-    assert fetch_study_pdf("AG1-002", httpx.Client()) == NO_REPORT
+    _, gone_url = build_study_urls("AG1-003")
+    pjm.pages[gone_url] = (410, b"gone")
+    for queue_id in ("AG1-001", "AG1-002", "AG1-003"):
+        assert fetch_study_pdf(queue_id, httpx.Client()) == NO_REPORT
     assert list(sandbox.glob("*.pdf")) == []
+
+
+def test_an_interrupted_write_leaves_no_report_to_skip_next_time(pjm, sandbox, monkeypatch) -> None:
+    impact_url, _ = build_study_urls("AG1-001")
+    pjm.pages[impact_url] = (200, PDF_BYTES)
+    write_bytes = Path.write_bytes
+
+    def write_half_then_fail(path, data):
+        write_bytes(path, data[: len(data) // 2])
+        raise OSError("no space left on the disk")
+
+    monkeypatch.setattr(Path, "write_bytes", write_half_then_fail)
+    with pytest.raises(OSError):
+        fetch_study_pdf("AG1-001", httpx.Client())
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    assert fetch_study_pdf("AG1-001", httpx.Client()) == DOWNLOADED
+    assert (sandbox / "AG1-001.pdf").read_bytes() == PDF_BYTES
 
 
 def test_reports_already_on_disk_count_towards_the_sample(pjm, six_projects, sandbox) -> None:
@@ -266,11 +295,24 @@ def test_the_fetch_stops_when_pjms_site_cant_be_reached(pjm, six_projects, capsy
     assert "stopped early" in capsys.readouterr().out
 
 
-def test_a_server_error_stops_the_fetch_rather_than_counting_as_no_report(pjm, six_projects) -> None:
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_an_error_other_than_not_found_stops_the_fetch_rather_than_counting_as_no_report(
+    pjm, six_projects, status, capsys
+) -> None:
     impact_url, _ = build_study_urls(six_projects[0])
-    pjm.pages[impact_url] = (503, b"service unavailable")
+    pjm.pages[impact_url] = (status, b"refused")
     assert fetch_all(3)[PJM_UNAVAILABLE] == 1
     assert pjm.requested == [impact_url]
+    assert f"PJM's site answered {status} " in capsys.readouterr().out
+
+
+def test_the_command_fails_when_pjms_site_fails(pjm, six_projects, monkeypatch, capsys) -> None:
+    pjm.down = True
+    monkeypatch.setattr(sys, "argv", ["fetch_pdfs"])
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 1
+    assert "PJM's site gave no answer" in capsys.readouterr().out
 
 
 def test_named_projects_from_the_command_line_are_fetched_once_each(
