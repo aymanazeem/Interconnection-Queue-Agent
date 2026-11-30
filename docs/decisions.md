@@ -60,7 +60,7 @@ The model names and prices live in `src/config.py`.
 
 ## A pinned copy of Berkeley Lab's data
 
-**Decision.** The panel is built from one release of Berkeley Lab's queue spreadsheet: the Queued Up 2026 file, with queues to the end of 2025. `src/config.py` holds its address and its SHA-256 checksum, a fingerprint of the exact file. `make data` downloads it and checks the fingerprint. `make panel` refuses a spreadsheet that doesn't match. To build from another copy, name it with `python -m src.ingest_queue --file <path>`.
+**Decision.** The panel is built from one release of Berkeley Lab's queue spreadsheet: the Queued Up 2026 file, with queues to the end of 2025. `src/config.py` holds its address and its SHA-256 checksum, a fingerprint of the exact file. `make data` downloads it and checks the fingerprint. `make panel` refuses a spreadsheet that doesn't match. To build from another copy, name it with `python -m src.ingest_queue --file <path>`, and set `LBNL_DATA_END` to the date its data runs to (see [queue age](#queue-age-ends-when-a-project-leaves-the-queue)).
 
 **Why.** Every number in the README must come from a known copy of the data. The check also catches a download that broke part way, or a file Berkeley Lab has since replaced.
 
@@ -110,6 +110,43 @@ The model names and prices live in `src/config.py`.
 **Evidence.** A test rebuilds the panel after extracting three projects and checks that their costs come back unchanged, whether the study gives its megawatts, omits them or gives zero.
 
 **Trade-off.** The ratio is written twice, once in Python and once in SQL. That test keeps the two in step.
+
+## Queue age ends when a project leaves the queue
+
+**Decision.** The panel's `queue_age_days` counts the days from a project's request to the day it withdrew or began operating. For a project still in the queue, it counts to the date the data runs to: 31 December 2025 for Berkeley Lab's spreadsheet (`lbnl_data_end` in `src/config.py`), or the day PJM's live queue is downloaded. A project whose status the panel doesn't recognise counts to its withdrawal or operating date if it has one, and otherwise to the end of the data; none of Berkeley Lab's PJM projects has such a status. The age is blank when the request date or the end date is missing, or the end date falls before the request date. The panel also keeps the two dates, as `withdrawn_date` and `operational_date`.
+
+**Why.**
+- **Time in the queue stops when a project leaves it.** The median withdrawn project, the middle one by time in the queue, withdrew 714 days, about two years, after it applied. Counted to the day I built the panel, 30 November 2026, the median would be about 8.7 years. For operating projects, it is 1,150 days, about three years, against over 15 years.
+- **Berkeley Lab measures time in the queue the same way.** Its spreadsheet times projects from request to withdrawal and from request to commercial operation (its sheets 28 and 37 to 40).
+- **The statuses are as of a known date.** The spreadsheet gives each project's status "as of the end of 2025", so an active project was last known to be active then.
+
+**Alternatives.**
+- **Counting every project to today.** It overstates the age of every project that has left the queue, and every age changes with the day the panel is built.
+- **Counting every project to the end of the data.** Every build would give the same ages, but they would still be wrong for projects that left the queue.
+- **Keeping only the dates,** and leaving the agent to work out each age in SQL. Every question about time in the queue would then depend on the agent getting that rule right.
+
+**Evidence.** In the pinned spreadsheet, 86 withdrawn PJM projects have no withdrawal date, 7 operating ones have no operating date, and 5 have an end date before their request date. With the 48 that have no request date, 146 projects have no queue age. Tests check a project of each status, one that leaves the queue the day it applied, and each way an age can be blank. They also check that both sources keep the two dates under their own column names, and that the live queue counts to the day it is downloaded.
+
+**Trade-offs.**
+- A project still waiting today has been in the queue longer than its age says, by the time since the end of 2025.
+- Twelve withdrawal dates come after the end of 2025, though no request or operating date does, so for these projects the data runs a little past the date its statuses are given for. 11 withdrawn projects withdrew between 6 and 16 January 2026, such as AJ1-010, and their ages run to those dates. AH1-341 is active but has a withdrawal date of 13 January 2026, and its age runs to the end of 2025, as for any active project.
+- The end date is fixed for the pinned release. A build from another release with `--file` still counts to 31 December 2025, unless `LBNL_DATA_END` gives that release's date. The build says so.
+
+## Fuel types
+
+**Decision.** The panel's `fuel_type` gives coal, nuclear, oil and diesel types of their own, as Berkeley Lab does, alongside solar, wind, storage, solar with storage, gas and hydro. Other hybrids, and projects Berkeley Lab lists as other, are `other`.
+
+**Why.** Together these four are 292 of PJM's projects. Without their own types, a question about coal or nuclear projects couldn't be answered from the panel.
+
+**Alternatives.**
+- **Keeping them in `other`.** The agent couldn't tell a coal plant from a hybrid or a project Berkeley Lab lists as other.
+- **One type for coal, oil and diesel.** A question about any one of them couldn't be answered, and nuclear would still need its own type.
+- **A type for each hybrid.** The 15 hybrids other than solar with storage come in 9 combinations. The largest, wind with batteries, has 4 projects.
+- **Keeping Berkeley Lab's own label in a second column.** The agent would have two fuel columns to choose between, and the types above already follow Berkeley Lab's labels.
+
+**Evidence.** In the pinned spreadsheet, Berkeley Lab labels 138 PJM projects coal, 77 nuclear, 53 oil and 24 diesel, and 324 other. A test checks that these four labels get their own types, and that a hybrid such as wind with batteries, and Berkeley Lab's other, stay `other`. Another checks that the query tool's description lists every fuel type.
+
+**Trade-off.** The 15 other hybrids stay in `other`, so a question about, say, wind with batteries can't be answered from `fuel_type`.
 
 ## The chat page
 

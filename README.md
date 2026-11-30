@@ -48,7 +48,9 @@ The paid steps only call OpenAI when `DRY_RUN` is false (see [Cost](#cost)). The
 
 These figures come from runs on 30 November 2026 at the default settings.
 
-**The panel.** It holds 7,666 PJM projects from Berkeley Lab's Queued Up: 2026 Edition, which covers queues to the end of 2025. Of these, 5,226 have withdrawn, 1,192 are operating, 1,134 are active and 114 are suspended. By fuel, 3,661 are solar, 1,096 gas, 943 storage, 730 wind, 516 solar with storage, 89 hydro and 631 other. "Other" covers coal, nuclear, oil and diesel, hybrids other than solar with storage, and projects Berkeley Lab itself lists as other.
+**The panel.** It holds 7,666 PJM projects from Berkeley Lab's Queued Up: 2026 Edition, which covers queues to the end of 2025. Of these, 5,226 have withdrawn, 1,192 are operating, 1,134 are active and 114 are suspended. By fuel, 3,661 are solar, 1,096 gas, 943 storage, 730 wind, 516 solar with storage, 138 coal, 89 hydro, 77 nuclear, 53 oil, 24 diesel and 339 other. "Other" covers projects Berkeley Lab itself lists as other, and hybrids (projects that combine technologies at one site) other than solar with storage.
+
+**Queue age** is the number of days a project spent in the queue: from the day it applied to the day it withdrew or began operating, or, if it is still in the queue, to 31 December 2025, the date Berkeley Lab's statuses describe. It is blank for 146 projects with a missing date, or an end date before the day they applied ([why](docs/decisions.md#queue-age-ends-when-a-project-leaves-the-queue)).
 
 **The study reports.** PJM groups applications into queue windows, with names such as AC2, AF1 and AG1. `make fetch` only looks for reports for projects that applied before 1 October 2020, when the AG2 window opened. I tried 21 projects from the AG2, AH1 and AH2 windows, and none has a report at either address `make fetch` uses. By default it takes the 25 active or withdrawn projects that applied most recently before that date. All 25 applied on 30 September 2020. So did 192 other active or withdrawn projects, which it leaves out because it takes the first 25 by queue ID. Of the 25, 14 are 5 MW or smaller. Their reports are 13 feasibility studies, PJM's first, rough estimate of what a connection needs; 6 system impact studies, the more detailed study that follows; and 6 that combine the two.
 
@@ -119,7 +121,6 @@ Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed
 - **My cost per kW is defined differently from Berkeley Lab's.** Berkeley Lab counts every cost except attachment facilities as network cost, divides by the plant's nameplate capacity (its rated maximum output) and converts to 2022 dollars. I use the report's own network upgrade total, or if it gives none, its total minus the cost of the physical connection. Either can leave out connection work that Berkeley Lab counts. I divide by the megawatts the study assessed, or by the panel's capacity if it gives none, and don't adjust for inflation.
 - **Two background findings in the agent's instructions don't match Berkeley Lab's PJM study.** One says cost is "the dominant driver" of withdrawal, where the study says high costs are "likely a key driver". The other says network upgrades are about 70% of recently withdrawn projects' costs, where the study's figure is 94%.
 - **Withdrawal risk is reasoning, not prediction.** The agent weighs a project's costs against research findings and describes the risk. It is told never to say a project will certainly withdraw. It isn't a statistical model trained on past withdrawals.
-- **Queue age, the days since a project applied, counts to the day you build the panel,** even for projects that withdrew or started operating years ago.
 
 ## Project layout
 
