@@ -111,6 +111,32 @@ The model names and prices live in `src/config.py`.
 
 **Trade-off.** The ratio is written twice, once in Python and once in SQL. That test keeps the two in step.
 
+## Queue age ends when a project leaves the queue
+
+**Decision.** The panel's `queue_age_days` counts the days from a project's request to the day it withdrew or began operating. For a project still in the queue, it counts to the date the data runs to: 31 December 2025 for Berkeley Lab's spreadsheet (`lbnl_data_end` in `src/config.py`), or the day PJM's live queue is downloaded. The age is blank when that end date is missing or falls before the request date. The panel also keeps the two dates, as `withdrawn_date` and `operational_date`.
+
+**Why.**
+- **Time in the queue stops when a project leaves it.** Counted to today, a project that applied in 2009 and withdrew a year later would show about 17 years in the queue.
+- **Berkeley Lab measures time in the queue the same way.** Its spreadsheet times projects from request to withdrawal and from request to commercial operation (its sheets 28 and 37 to 40).
+- **The data ends on a known date.** The spreadsheet gives each project's status "as of the end of 2025", so an active project was last known to be active then.
+
+**Alternatives.**
+- **Counting every project to today.** It overstates the age of every project that has left the queue, and every age changes with the day the panel is built.
+- **Counting every project to the end of the data.** Every build would give the same ages, but they would still be wrong for projects that left the queue.
+- **Keeping only the dates,** and leaving the agent to work out each age in SQL. Every question about time in the queue would then depend on the agent getting that rule right.
+
+**Evidence.** In the pinned spreadsheet, 86 withdrawn PJM projects have no withdrawal date, 7 operating ones have no operating date, and 5 have an end date before their request date. With the 48 that have no request date, 146 projects have no queue age. Tests check each kind of project, and that the live queue counts to the day it is downloaded.
+
+**Trade-off.** A project still waiting today has been in the queue longer than its age says, by the time since the end of 2025.
+
+## Fuel types
+
+**Decision.** The panel's `fuel_type` gives coal, nuclear, oil and diesel types of their own, as Berkeley Lab does, alongside solar, wind, storage, solar with storage, gas and hydro. Other hybrids, and projects Berkeley Lab lists as other, are `other`.
+
+**Why.** Together these four are 292 of PJM's projects. Without their own types, a question about coal or nuclear projects couldn't be answered from the panel.
+
+**Trade-off.** The 15 hybrids other than solar with storage, such as wind with batteries, stay in `other`. Each makes up too few projects to need its own type.
+
 ## The chat page
 
 **Decision.** Alongside the terminal chat, the agent has a chat page in the browser, started with `make app`.

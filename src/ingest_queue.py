@@ -37,6 +37,8 @@ SOURCE_COLUMNS = [
     "status",
     "request_date",
     "in_service_date",
+    "withdrawn_date",
+    "operational_date",
     "county",
     "state",
     "poi",
@@ -50,6 +52,8 @@ LBNL_COLUMNS = {
     "q_status": "status",
     "q_date": "request_date",
     "prop_date": "in_service_date",
+    "wd_date": "withdrawn_date",
+    "on_date": "operational_date",
     "county": "county",
     "state": "state",
     "poi_name": "poi",
@@ -63,6 +67,8 @@ GRIDSTATUS_COLUMNS = {
     "Status": "status",
     "Queue Date": "request_date",
     "Proposed Completion Date": "in_service_date",
+    "Withdrawn Date": "withdrawn_date",
+    "Actual Completion Date": "operational_date",
     "County": "county",
     "State": "state",
     "Interconnection Location": "poi",
@@ -91,6 +97,10 @@ FUEL_MAP = {
     "gas": "gas",
     "natural gas": "gas",
     "hydro": "hydro",
+    "coal": "coal",
+    "nuclear": "nuclear",
+    "oil": "oil",
+    "diesel": "diesel",
 }
 
 CREATE_PROJECTS_TABLE = """
@@ -103,6 +113,8 @@ CREATE_PROJECTS_TABLE = """
         status TEXT NOT NULL,
         request_date DATE,
         in_service_date DATE,
+        withdrawn_date DATE,
+        operational_date DATE,
         county TEXT,
         state TEXT,
         poi TEXT,
@@ -138,7 +150,9 @@ RESTORE_COST_PER_KW = """
 """
 
 # cost_per_kw is filled later by the extraction stage, so it loads as null here.
-# queue_age_days and is_withdrawn are derived from the normalized fields at load.
+# queue_age_days and is_withdrawn are derived from the normalized fields at load. a project's time
+# in the queue ends when it withdrew or began operating, and for one still in the queue, on the
+# date the data runs to. it is null when that end is unknown or comes before the request date.
 INSERT_PROJECTS = """
     INSERT INTO projects
     SELECT
@@ -150,16 +164,26 @@ INSERT_PROJECTS = """
         status,
         request_date,
         in_service_date,
+        withdrawn_date,
+        operational_date,
         county,
         state,
         poi,
         CAST(NULL AS DOUBLE) AS cost_per_kw,
         CASE
-            WHEN request_date IS NULL THEN NULL
-            ELSE date_diff('day', request_date, current_date)
+            WHEN queue_end >= request_date THEN date_diff('day', request_date, queue_end)
         END AS queue_age_days,
         status = 'withdrawn' AS is_withdrawn
-    FROM incoming
+    FROM (
+        SELECT
+            *,
+            CASE status
+                WHEN 'withdrawn' THEN withdrawn_date
+                WHEN 'operational' THEN operational_date
+                ELSE CAST(? AS DATE)
+            END AS queue_end
+        FROM incoming
+    )
 """
 
 
@@ -213,6 +237,8 @@ def normalize_frame(raw: pd.DataFrame) -> pd.DataFrame:
     frame["status"] = raw["status"].map(normalize_status)
     frame["request_date"] = raw["request_date"].map(parse_date)
     frame["in_service_date"] = raw["in_service_date"].map(parse_date)
+    frame["withdrawn_date"] = raw["withdrawn_date"].map(parse_date)
+    frame["operational_date"] = raw["operational_date"].map(parse_date)
     frame["county"] = raw["county"].map(clean_text)
     frame["state"] = raw["state"].map(clean_text)
     frame["poi"] = raw["poi"].map(clean_text)
@@ -271,15 +297,19 @@ def load_source(source: str, file: Path | None) -> pd.DataFrame:
     raise ValueError(f"unknown source {source!r}")
 
 
-def build_projects_table(frame: pd.DataFrame, db_path: Path) -> None:
-    """Write the normalized frame to a fresh projects table, keeping any costs already extracted."""
+def build_projects_table(frame: pd.DataFrame, db_path: Path, data_end: date | None = None) -> None:
+    """Write the normalized frame to a fresh projects table, keeping any costs already extracted.
+
+    data_end is the date the source's data runs to, where queue age stops for projects still in the
+    queue. It defaults to the pinned workbook's.
+    """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     connection = duckdb.connect(str(db_path))
     try:
         connection.register("incoming", frame)
         connection.execute("DROP TABLE IF EXISTS projects")
         connection.execute(CREATE_PROJECTS_TABLE)
-        connection.execute(INSERT_PROJECTS, [settings.iso])
+        connection.execute(INSERT_PROJECTS, [settings.iso, data_end or settings.lbnl_data_end])
         connection.execute(CREATE_STUDY_EXTRACTS_TABLE)
         connection.execute(RESTORE_COST_PER_KW)
     finally:
@@ -289,7 +319,9 @@ def build_projects_table(frame: pd.DataFrame, db_path: Path) -> None:
 def build_panel(source: str, file: Path | None) -> None:
     """Read the source, normalize it, and write the panel to the configured path."""
     raw = load_source(source, file)
-    build_projects_table(normalize_frame(raw), settings.queue_db_path)
+    # the live queue is current to the day it is pulled.
+    data_end = date.today() if source == "gridstatus" else settings.lbnl_data_end
+    build_projects_table(normalize_frame(raw), settings.queue_db_path, data_end)
 
 
 def _reject_if_not_select(sql: str) -> None:

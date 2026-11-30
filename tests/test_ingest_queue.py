@@ -1,5 +1,6 @@
 import shutil
 import sys
+from datetime import date
 
 import duckdb
 import gridstatus
@@ -13,6 +14,7 @@ from src.ingest_queue import (
     GRIDSTATUS_COLUMNS,
     LBNL_COLUMNS,
     LBNL_SHEET,
+    build_panel,
     build_projects_table,
     load_source,
     main,
@@ -21,6 +23,8 @@ from src.ingest_queue import (
     query_projects,
     read_fixture,
 )
+
+FIXTURE_CSV = settings.sample_queue_csv
 
 # the schema the agent tool relies on, in declaration order.
 EXPECTED_SCHEMA = [
@@ -32,6 +36,8 @@ EXPECTED_SCHEMA = [
     ("status", "VARCHAR"),
     ("request_date", "DATE"),
     ("in_service_date", "DATE"),
+    ("withdrawn_date", "DATE"),
+    ("operational_date", "DATE"),
     ("county", "VARCHAR"),
     ("state", "VARCHAR"),
     ("poi", "VARCHAR"),
@@ -103,6 +109,60 @@ def test_fuel_normalization_maps_photovoltaic_to_solar() -> None:
 
 def test_fuel_normalization_maps_battery_to_storage() -> None:
     assert normalize_fuel("battery") == "storage"
+
+
+def test_fuel_normalization_keeps_berkeley_labs_other_named_fuels() -> None:
+    assert [normalize_fuel(fuel) for fuel in ("Coal", "Nuclear", "Oil", "Diesel")] == [
+        "coal",
+        "nuclear",
+        "oil",
+        "diesel",
+    ]
+    # hybrids other than solar with storage stay in other, as do fuels Berkeley Lab lists as other.
+    assert normalize_fuel("Wind+Battery") == "other"
+    assert normalize_fuel("Other") == "other"
+
+
+def _queue_ages() -> dict[str, int | None]:
+    rows = query_projects("SELECT queue_id, queue_age_days FROM projects")
+    return {row["queue_id"]: row["queue_age_days"] for row in rows}
+
+
+def test_queue_age_ends_when_a_project_leaves_the_queue_or_the_data_ends(panel) -> None:
+    ages = _queue_ages()
+    # withdrawn, from its request to its withdrawal.
+    assert ages["z002"] == (date(2021, 3, 1) - date(2019, 6, 1)).days
+    # operational, from its request to the day it began operating.
+    assert ages["z004"] == (date(2020, 6, 30) - date(2017, 5, 20)).days
+    # active and suspended, to the end of the data rather than to today.
+    assert ages["ac2115"] == (settings.lbnl_data_end - date(2021, 3, 15)).days
+    assert ages["z007"] == (settings.lbnl_data_end - date(2016, 11, 11)).days
+
+
+def test_queue_age_is_null_when_its_end_is_unknown_or_before_the_request(panel) -> None:
+    ages = _queue_ages()
+    # withdrawn with no withdrawal date.
+    assert ages["z006"] is None
+    # a withdrawal date before the request date.
+    assert ages["z013"] is None
+
+
+def test_queue_age_stops_at_the_data_end_date_given(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    frame = normalize_frame(pd.read_csv(FIXTURE_CSV, dtype=str, keep_default_na=False))
+    build_projects_table(frame, settings.queue_db_path, data_end=date(2030, 1, 1))
+    ages = _queue_ages()
+    assert ages["ac2115"] == (date(2030, 1, 1) - date(2021, 3, 15)).days
+    assert ages["z002"] == (date(2021, 3, 1) - date(2019, 6, 1)).days
+    assert query_projects("SELECT DISTINCT iso FROM projects") == [{"iso": settings.iso}]
+
+
+def test_the_live_queue_counts_queue_age_to_the_day_it_is_pulled(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    fixture = pd.read_csv(FIXTURE_CSV, dtype=str, keep_default_na=False)
+    monkeypatch.setattr("src.ingest_queue.read_gridstatus", lambda: fixture)
+    build_panel("gridstatus", None)
+    assert _queue_ages()["ac2115"] == (date.today() - date(2021, 3, 15)).days
 
 
 def test_query_projects_returns_dicts_and_keeps_the_real_pjm_id(panel) -> None:
