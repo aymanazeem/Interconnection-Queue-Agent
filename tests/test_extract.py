@@ -2,6 +2,7 @@ import json
 import shutil
 from unittest.mock import MagicMock
 
+import httpx
 import pandas as pd
 import pytest
 import tiktoken
@@ -21,8 +22,6 @@ from src.extract import (
     compute_cost_per_kw,
     extract_all,
     extract_for_project,
-    find_lbnl_workbook,
-    load_lbnl_reference,
     network_upgrade_total,
     preview_chunks,
     retrieve_chunks,
@@ -31,7 +30,6 @@ from src.extract import (
 )
 from src.ingest_pdfs import open_store
 from src.ingest_queue import (
-    LBNL_SHEET,
     build_projects_table,
     normalize_frame,
     query_projects,
@@ -411,27 +409,51 @@ def test_rebuild_reprocesses_a_project_that_already_has_a_stored_extract(
     assert reprocessed["projects"] == 1
 
 
-def test_find_lbnl_workbook_returns_none_when_the_directory_is_empty(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-    settings.queue_raw_dir.mkdir(parents=True, exist_ok=True)
-    assert find_lbnl_workbook() is None
+def _serve_lbnl_costs(monkeypatch, rows: list[tuple[str, float, float]]) -> None:
+    """Stand in for Berkeley Lab's PJM cost data, with its own sheet and column names."""
+    frame = pd.DataFrame(rows, columns=["Project #", "Nameplate MW", "$2022 Network Cost/kW"])
+    frame.insert(1, "Queue Date", pd.Timestamp("2020-09-30"))
+    frame.insert(2, "Study Type", "System Impact")
+    frame.insert(3, "Study Date", pd.Timestamp("2021-08-01"))
+    settings.lbnl_costs_path.parent.mkdir(parents=True, exist_ok=True)
+    with pd.ExcelWriter(settings.lbnl_costs_path, engine="openpyxl") as writer:
+        frame.to_excel(writer, sheet_name="data", index=False)
+    monkeypatch.setattr("src.extract.fetch_lbnl_costs", lambda client: settings.lbnl_costs_path)
 
 
-def test_load_lbnl_reference_is_none_when_the_cost_column_is_absent(tmp_path) -> None:
-    path = tmp_path / "fake_lbnl.xlsx"
-    frame = pd.DataFrame({"q_id": ["AC2-115"], "project_name": ["Gray Solar"]})
-    with pd.ExcelWriter(path, engine="openpyxl") as writer:
-        frame.to_excel(writer, sheet_name=LBNL_SHEET, index=False, startrow=1)
-    assert load_lbnl_reference(path) is None
+def test_validation_sets_each_extracted_cost_beside_berkeley_labs(panel, monkeypatch, capsys) -> None:
+    write_extract(StudyExtract(queue_id="z002", studied_mw=200, total_network_upgrade_cost_usd=80e6))
+    # no studied mw, so the cost is divided by the panel's 150 MW.
+    write_extract(StudyExtract(queue_id="ac2115", total_network_upgrade_cost_usd=15e6))
+    _serve_lbnl_costs(monkeypatch, [("z002", 210.0, 410.0), ("z003", 50.0, 99.0)])
 
-
-def test_run_validation_prints_a_clear_message_when_no_workbook_is_present(
-    tmp_path, monkeypatch, capsys
-) -> None:
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-    settings.queue_raw_dir.mkdir(parents=True, exist_ok=True)
     run_validation()
-    assert "skipping validation" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "1 of 2 projects with an extracted cost" in out
+    table = [line.split(maxsplit=6) for line in out.splitlines() if line.startswith("z0")]
+    assert table == [
+        ["z002", "400.00", "410.00", "-10.00", "200.0", "210.0", "System Impact, August 2021"]
+    ]
+
+
+def test_validation_with_no_extracted_costs_downloads_nothing(panel, monkeypatch, capsys) -> None:
+    def must_not_download(client):
+        raise AssertionError("nothing to compare, so nothing should be downloaded")
+
+    monkeypatch.setattr("src.extract.fetch_lbnl_costs", must_not_download)
+    run_validation()
+    assert "no project has an extracted cost yet" in capsys.readouterr().out
+
+
+def test_validation_says_so_when_the_cost_data_cannot_be_downloaded(panel, monkeypatch, capsys) -> None:
+    write_extract(StudyExtract(queue_id="z002", studied_mw=200, total_network_upgrade_cost_usd=80e6))
+
+    def offline(client):
+        raise httpx.ConnectError("no network")
+
+    monkeypatch.setattr("src.extract.fetch_lbnl_costs", offline)
+    run_validation()
+    assert "could not download Berkeley Lab's PJM cost data: no network" in capsys.readouterr().out
 
 
 def test_compute_cost_per_kw_falls_back_to_panel_capacity_when_the_study_omits_mw() -> None:

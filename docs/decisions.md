@@ -178,6 +178,31 @@ The model names and prices live in `src/config.py`.
 - If PJM publishes later windows' reports at these addresses, `pdf_last_window` has to be moved on by hand.
 - A passing error, such as a request to slow down, stops the fetch too. Running it again carries on, skipping the reports already downloaded.
 
+## Checking the extracted costs against Berkeley Lab's
+
+**Decision.** `python -m src.extract --validate` sets each extracted cost per kW beside the one in Berkeley Lab's PJM cost data, which its researchers read by hand from PJM's studies of 1,127 projects. For each project in both, it prints the two costs, the difference, the megawatts each was divided by, and the study Berkeley Lab read. Like the Queued Up spreadsheet, the file is pinned by its address and SHA-256 checksum in `src/config.py` (`lbnl_costs_url` and `lbnl_costs_sha256`). It is downloaded into `data/raw/costs/` the first time it's needed. The command calls no model.
+
+**Why.**
+- **An independent check on more projects.** The file covers 13 of the 25 default projects, and AF1-236. I read three reports by hand.
+- **The same studies.** For all 14, the report `make fetch` or `--ids` downloads is the study Berkeley Lab read: the same type and the same month. So a gap comes from the definitions or from a misread, not from comparing different studies.
+- **The megawatts matter as much as the dollars.** AF1-236's report gives 1,210 MW of output, of which PJM counts 459.8 MW as capacity, and Berkeley Lab divides by the 1,210. Divided by 459.8 MW, the same cost would be $1,029.86 per kW. Showing the megawatts each side used makes a gap like this easy to trace.
+
+**Alternatives.**
+- **Only the three projects I read by hand** (AC2-093, AF1-236 and AF2-353). That check stays, but three projects that I chose say little about the rest.
+- **Converting both costs to one definition first,** for example mine to 2022 dollars. It would hide where the two differ, and it needs figures the extraction doesn't collect, such as each study's date. Settling the definition is [future work](future_work.md).
+- **The Queued Up spreadsheet.** It holds no costs.
+- **Committing the file.** It states no open licence, so, like PJM's reports, it is downloaded for local use and kept out of Git.
+
+**Evidence.**
+- On 30 November 2026 I ran `--validate` on a copy of the panel holding only the cost I read by hand from AF1-236's report. It downloaded the file, matched its checksum, and printed $391.35 per kW beside Berkeley Lab's $418.46, both divided by 1,210 MW.
+- I set the first page of each of the 14 reports beside the study type and date Berkeley Lab gives. Seven of the default projects' reports are system impact studies, and six combine a feasibility study with a system impact study, which Berkeley Lab lists as system impact. AF1-236's is a system impact study.
+- Tests check that only projects in both are compared, that the file's own sheet and column names are read, that nothing is downloaded when there are no extracted costs, that a failed download is reported, and that a file with another checksum is refused.
+
+**Trade-offs.**
+- A gap isn't by itself a mistake, because the definitions differ. The output says so.
+- The file only covers projects that applied by 31 March 2021, with studies up to September 2022, so it can't check later projects.
+- If Berkeley Lab replaces the file, the address and checksum have to be updated by hand.
+
 ## The chat page
 
 **Decision.** Alongside the terminal chat, the agent has a chat page in the browser, started with `make app`.

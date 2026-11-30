@@ -3,7 +3,8 @@
 The panel is built from one pinned release of the workbook, so every build starts from
 the same data. Each download is checked against the SHA-256 in config, which catches a
 partial download or a file Berkeley Lab has since replaced. A copy that already matches
-is left alone, so the step costs nothing to rerun.
+is left alone, so the step costs nothing to rerun. Berkeley Lab's PJM cost data, which
+the extraction's --validate compares with, is pinned and downloaded the same way.
 """
 
 import argparse
@@ -33,31 +34,33 @@ def workbook_is_verified(path: Path) -> bool:
     return path.exists() and sha256_of(path) == settings.lbnl_workbook_sha256
 
 
-def fetch_workbook(client: httpx.Client) -> Path:
-    """Download the pinned workbook unless a verified copy is already on disk, and return its path."""
-    destination = settings.lbnl_workbook_path
-    if workbook_is_verified(destination):
+def _fetch_pinned(
+    client: httpx.Client, url: str, sha256: str, destination: Path, if_replaced: str
+) -> Path:
+    """Download a pinned file unless a verified copy is already on disk, and return its path.
+
+    if_replaced says what to do when the download doesn't match the pinned checksum.
+    """
+    if destination.exists() and sha256_of(destination) == sha256:
         print(f"{destination.name} is already downloaded and matches the pinned checksum")
         return destination
     if destination.exists():
         print(f"{destination.name} does not match the pinned checksum, downloading it again")
     destination.parent.mkdir(parents=True, exist_ok=True)
     # written beside the destination and moved into place only once verified, so an
-    # interrupted download never leaves a broken workbook where the panel build looks.
+    # interrupted download never leaves a broken file where the later steps look.
     partial = destination.with_name(destination.name + ".part")
     try:
-        with client.stream("GET", settings.lbnl_workbook_url) as response:
+        with client.stream("GET", url) as response:
             response.raise_for_status()
             with partial.open("wb") as handle:
                 for block in response.iter_bytes(DOWNLOAD_CHUNK_BYTES):
                     handle.write(block)
         actual = sha256_of(partial)
-        if actual != settings.lbnl_workbook_sha256:
+        if actual != sha256:
             raise ValueError(
-                f"the downloaded workbook has SHA-256 {actual}, not the pinned "
-                f"{settings.lbnl_workbook_sha256}. Berkeley Lab may have replaced the file. Check "
-                "https://emp.lbl.gov/queues, then update lbnl_workbook_url and lbnl_workbook_sha256 "
-                "in src/config.py"
+                f"the downloaded {destination.name} has SHA-256 {actual}, not the pinned {sha256}. "
+                f"Berkeley Lab may have replaced the file. {if_replaced}"
             )
     except BaseException:
         partial.unlink(missing_ok=True)
@@ -65,6 +68,30 @@ def fetch_workbook(client: httpx.Client) -> Path:
     partial.replace(destination)
     print(f"downloaded {destination.name}, and it matches the pinned checksum")
     return destination
+
+
+def fetch_workbook(client: httpx.Client) -> Path:
+    """Download the pinned workbook unless a verified copy is already on disk, and return its path."""
+    return _fetch_pinned(
+        client,
+        settings.lbnl_workbook_url,
+        settings.lbnl_workbook_sha256,
+        settings.lbnl_workbook_path,
+        "Check https://emp.lbl.gov/queues, then update lbnl_workbook_url and lbnl_workbook_sha256 "
+        "in src/config.py",
+    )
+
+
+def fetch_lbnl_costs(client: httpx.Client) -> Path:
+    """As fetch_workbook, for Berkeley Lab's PJM cost data."""
+    return _fetch_pinned(
+        client,
+        settings.lbnl_costs_url,
+        settings.lbnl_costs_sha256,
+        settings.lbnl_costs_path,
+        "Check https://emp.lbl.gov/interconnection_costs, then update lbnl_costs_url and "
+        "lbnl_costs_sha256 in src/config.py",
+    )
 
 
 def main() -> None:

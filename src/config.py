@@ -135,6 +135,14 @@ class Settings(BaseSettings):
     # release needs its own date, and so does a workbook passed with --file (set LBNL_DATA_END).
     lbnl_data_end: date = date(2025, 12, 31)
 
+    # the reference for --validate, Berkeley Lab's PJM cost data (January 2023,
+    # https://emp.lbl.gov/interconnection_costs), with costs read by hand from PJM's studies of
+    # 1,127 projects. it states no open licence, so it is downloaded for local use, never committed.
+    lbnl_costs_url: str = (
+        "https://eta-publications.lbl.gov/sites/default/files/pjm_costs_2022_clean_data.xlsx"
+    )
+    lbnl_costs_sha256: str = "50a363318b18e36418ac1af4f7afb923998c0863d990a73b59816d014c0af245"
+
     # cost caps. dry_run true means no paid call runs until it is flipped on a small sample.
     max_pdfs: int = 25
     dry_run: bool = True
@@ -179,6 +187,10 @@ class Settings(BaseSettings):
     def lbnl_workbook_path(self) -> Path:
         # named after the file in the url, so a newly pinned release keeps its own name.
         return self.queue_raw_dir / self.lbnl_workbook_url.rsplit("/", 1)[-1]
+
+    @property
+    def lbnl_costs_path(self) -> Path:
+        return self.raw_dir / "costs" / self.lbnl_costs_url.rsplit("/", 1)[-1]
 
     @property
     def pdf_raw_dir(self) -> Path:

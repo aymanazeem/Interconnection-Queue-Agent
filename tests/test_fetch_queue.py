@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from src.config import settings
-from src.fetch_queue import fetch_workbook, workbook_is_verified
+from src.fetch_queue import fetch_lbnl_costs, fetch_workbook, workbook_is_verified
 
 WORKBOOK_BYTES = b"pretend workbook bytes"
 
@@ -53,6 +53,17 @@ def test_a_copy_that_does_not_match_is_replaced(sandbox) -> None:
     sandbox.write_bytes(b"truncated")
     fetch_workbook(_client_serving(WORKBOOK_BYTES))
     assert sandbox.read_bytes() == WORKBOOK_BYTES
+
+
+def test_the_cost_data_is_checked_against_its_own_pinned_checksum(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "lbnl_costs_sha256", hashlib.sha256(WORKBOOK_BYTES).hexdigest())
+    with pytest.raises(ValueError, match="update lbnl_costs_url and lbnl_costs_sha256"):
+        fetch_lbnl_costs(_client_serving(b"a different release"))
+    assert not settings.lbnl_costs_path.exists()
+    path = fetch_lbnl_costs(_client_serving(WORKBOOK_BYTES))
+    assert path == settings.lbnl_costs_path
+    assert path.read_bytes() == WORKBOOK_BYTES
 
 
 def test_a_failed_request_raises_and_leaves_nothing(sandbox) -> None:
