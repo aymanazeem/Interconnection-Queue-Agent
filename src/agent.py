@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 
-from src.config import REASONING_EFFORT, SERVICE_TIER, settings
+from src.config import REASONING_EFFORT, SERVICE_TIER, TEMPERATURE, settings
 from src.tools import GROUNDING_FINDINGS, query_queue, search_studies
 
 # a single question must never trigger an unbounded chain of tool calls, this caps the
@@ -83,11 +83,10 @@ def build_agent(checkpointer: BaseCheckpointSaver | None = None) -> CompiledStat
     Pass a checkpointer to keep the running message history across calls, which is how the chat
     loop carries context between questions. The single shot ask path leaves it unset.
     """
-    # zero temperature, answers should be reproducible and stay close to the retrieved evidence.
     model = ChatOpenAI(
         model=settings.chat_model,
         api_key=settings.openai_api_key,
-        temperature=0,
+        temperature=TEMPERATURE,
         reasoning_effort=REASONING_EFFORT,
         service_tier=SERVICE_TIER,
     )

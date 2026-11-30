@@ -1,8 +1,10 @@
+import json
 import shutil
 from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
+import tiktoken
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
@@ -12,6 +14,7 @@ from pydantic import ValidationError
 
 from src.config import settings
 from src.extract import (
+    ESTIMATED_OUTPUT_TOKENS,
     StudyExtract,
     already_extracted_queue_ids,
     build_prompt,
@@ -258,6 +261,22 @@ def test_dry_run_extract_all_reports_counts_and_never_constructs_a_real_client(
     summary = extract_all()
     assert summary["projects"] == 1
     assert summary["input_tokens"] > 0
+
+
+def test_the_dry_run_estimate_adds_the_reply_schema_and_prices_input_as_cache_writes(
+    store_with_chunks, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "dry_run", True)
+    monkeypatch.setattr("src.extract.build_prompt", lambda queue_id, chunks: "a fixed prompt")
+    encoding = tiktoken.get_encoding("o200k_base")
+    schema = json.dumps(StudyExtract.model_json_schema())
+    expected_input = len(encoding.encode("a fixed prompt")) + len(encoding.encode(schema))
+
+    summary = extract_all()
+    assert summary["input_tokens"] == expected_input
+    # gpt-6-luna's list prices: $0.125 per million tokens written to the cache, $0.50 for output.
+    expected_cost = (expected_input * 0.125 + ESTIMATED_OUTPUT_TOKENS * 0.50) / 1_000_000
+    assert summary["cost"] == pytest.approx(expected_cost)
 
 
 def test_extract_all_writes_the_panel_back_through_the_run_path_with_a_mocked_llm(

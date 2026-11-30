@@ -8,6 +8,7 @@ the field the structured query tool already expects to find populated.
 """
 
 import argparse
+import json
 from pathlib import Path
 
 import duckdb
@@ -23,6 +24,7 @@ from pydantic import BaseModel, Field
 from src.config import (
     REASONING_EFFORT,
     SERVICE_TIER,
+    TEMPERATURE,
     require_key_for_paid_run,
     require_price,
     settings,
@@ -121,6 +123,11 @@ class StudyExtract(BaseModel):
     notes: str | None = Field(
         default=None, description="a one sentence summary of the main cost driver."
     )
+
+
+# every extraction request carries this description of the reply's fields, and openai counts it
+# as prompt tokens, so the dry run's estimate adds it to each project's prompt.
+REPLY_SCHEMA = json.dumps(StudyExtract.model_json_schema())
 
 
 def network_upgrade_total(extract: StudyExtract) -> float | None:
@@ -320,7 +327,7 @@ def _preview_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     chunks = preview_chunks(store, sample_id, settings.retrieval_k + CAPACITY_SUPPLEMENT_CHUNKS)
     prompt = build_prompt(sample_id, chunks)
     encoding = _extract_encoding()
-    tokens_per_project = len(encoding.encode(prompt))
+    tokens_per_project = len(encoding.encode(prompt)) + len(encoding.encode(REPLY_SCHEMA))
     input_tokens = tokens_per_project * len(pending)
     output_tokens = ESTIMATED_OUTPUT_TOKENS * len(pending)
     cost = _estimate_cost(input_tokens, output_tokens)
@@ -337,11 +344,10 @@ def _preview_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
 def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     """Extract and write back cost fields for every pending project, then report measured usage."""
     require_price(settings.extract_model)
-    # zero temperature, this is a factual extraction task and should vary as little as possible.
     chat = ChatOpenAI(
         model=settings.extract_model,
         api_key=settings.openai_api_key,
-        temperature=0,
+        temperature=TEMPERATURE,
         reasoning_effort=REASONING_EFFORT,
         service_tier=SERVICE_TIER,
     )

@@ -4,7 +4,7 @@ Changes I plan or propose, starting with the most urgent.
 
 ## Next
 
-- **Run the paid steps.** Embed the reports, extract their costs, check three of them (AC2-093, AF1-236 and AF2-353) against the figures I read from their reports by hand, and run the evaluation. This needs OpenAI credits.
+- **Run the paid steps.** Embed the reports, extract their costs and run the evaluation. Then add the reports of AC2-093, AF1-236 and AF2-353, which aren't in the default sample, and check their extracted costs against the figures I read from them by hand. This needs OpenAI credits.
 - **Correct the agent's instructions.** Two of its background findings don't match Berkeley Lab's PJM study (see the README's limitations), so I'll correct them and give each finding its source. I'll also remove the instruction to treat a quoted cost as an upper bound, which no cited source supports.
 - **Make the evaluation skip checks it can't make.** With no extracted costs, two checks have nothing to compare with, so they pass whatever the answer says.
 

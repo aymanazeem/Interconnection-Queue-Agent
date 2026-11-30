@@ -40,6 +40,10 @@ REASONING_EFFORT = "none"
 # set in the openai project's settings, and a faster or cheaper tier is billed at other prices.
 SERVICE_TIER = "default"
 
+# zero temperature. the extraction copies figures and the agent answers from evidence, so both
+# should vary as little as possible between runs.
+TEMPERATURE = 0
+
 
 def token_cost(
     model: str,
