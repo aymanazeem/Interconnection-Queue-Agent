@@ -14,6 +14,7 @@ from src.ingest_queue import (
     GRIDSTATUS_COLUMNS,
     LBNL_COLUMNS,
     LBNL_SHEET,
+    SOURCE_COLUMNS,
     build_panel,
     build_projects_table,
     load_source,
@@ -157,12 +158,85 @@ def test_queue_age_stops_at_the_data_end_date_given(tmp_path, monkeypatch) -> No
     assert query_projects("SELECT DISTINCT iso FROM projects") == [{"iso": settings.iso}]
 
 
+def _ages_of(rows: list[dict]) -> dict[str, int | None]:
+    """Build a panel from rows in the canonical layout, blank wherever a row names no value."""
+    raw = pd.DataFrame([{**dict.fromkeys(SOURCE_COLUMNS, ""), **row} for row in rows])
+    build_projects_table(normalize_frame(raw), settings.queue_db_path)
+    return _queue_ages()
+
+
+def test_a_status_the_panel_does_not_recognise_ends_on_any_date_it_has(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    applied = {"request_date": "2019-01-01"}
+    ages = _ages_of([
+        {"queue_id": "r1", "status": "Retracted", "withdrawn_date": "2021-01-01", **applied},
+        {"queue_id": "r2", "status": "Deactivated", "operational_date": "2020-01-01", **applied},
+        {"queue_id": "r3", "status": "Under Construction", **applied},
+    ])
+    assert ages == {
+        "r1": (date(2021, 1, 1) - date(2019, 1, 1)).days,
+        "r2": (date(2020, 1, 1) - date(2019, 1, 1)).days,
+        "r3": (settings.lbnl_data_end - date(2019, 1, 1)).days,
+    }
+
+
+def test_an_operating_project_with_no_operating_date_has_no_queue_age(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    ages = _ages_of([{"queue_id": "o1", "status": "Operational", "request_date": "2019-01-01"}])
+    assert ages == {"o1": None}
+
+
 def test_the_live_queue_counts_queue_age_to_the_day_it_is_pulled(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     fixture = pd.read_csv(FIXTURE_CSV, dtype=str, keep_default_na=False)
     monkeypatch.setattr("src.ingest_queue.read_gridstatus", lambda: fixture)
     build_panel("gridstatus", None)
     assert _queue_ages()["ac2115"] == (date.today() - date(2021, 3, 15)).days
+
+
+# the columns gridstatus 0.37.0 gives PJM's queue, written out rather than taken from
+# GRIDSTATUS_COLUMNS, so a misspelt mapping fails here.
+GRIDSTATUS_PJM_COLUMNS = [
+    "Queue ID", "Project Name", "Interconnecting Entity", "County", "State",
+    "Interconnection Location", "Transmission Owner", "Generation Type", "Capacity (MW)",
+    "Summer Capacity (MW)", "Winter Capacity (MW)", "Queue Date", "Status",
+    "Proposed Completion Date", "Withdrawn Date", "Withdrawal Comment", "Actual Completion Date",
+]
+
+
+def test_the_live_queue_keeps_its_withdrawal_and_operating_dates(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+
+    class StandInPJM:
+        def __init__(self, api_key=None) -> None:
+            pass
+
+        def get_interconnection_queue(self) -> pd.DataFrame:
+            applied = {"Queue Date": pd.Timestamp("2015-01-01")}
+            rows = [
+                {"Queue ID": "AB1-001", "Status": "Withdrawn", **applied,
+                 "Withdrawn Date": pd.Timestamp("2016-01-01")},
+                {"Queue ID": "AB1-002", "Status": "In Service", **applied,
+                 "Actual Completion Date": pd.Timestamp("2018-01-01")},
+            ]
+            return pd.DataFrame(rows, columns=GRIDSTATUS_PJM_COLUMNS)
+
+    monkeypatch.setattr(gridstatus, "PJM", StandInPJM)
+    build_panel("gridstatus", None)
+    rows = query_projects(
+        "SELECT queue_id, status, withdrawn_date, operational_date, queue_age_days FROM projects "
+        "ORDER BY queue_id"
+    )
+    assert rows == [
+        {"queue_id": "AB1-001", "status": "withdrawn", "withdrawn_date": date(2016, 1, 1),
+         "operational_date": None, "queue_age_days": 365},
+        {"queue_id": "AB1-002", "status": "operational", "withdrawn_date": None,
+         "operational_date": date(2018, 1, 1), "queue_age_days": 1096},
+    ]
 
 
 def test_query_projects_returns_dicts_and_keeps_the_real_pjm_id(panel) -> None:
@@ -246,6 +320,17 @@ def test_lbnl_source_reads_a_named_workbook_without_the_checksum(tmp_path) -> No
     path = tmp_path / "another_release.xlsx"
     _write_lbnl_workbook(path, LBNL_ROWS)
     assert load_source("lbnl", path)["queue_id"].tolist() == ["AG1-001"]
+
+
+def test_a_named_workbook_build_says_which_date_queue_age_counts_to(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    path = tmp_path / "another_release.xlsx"
+    _write_lbnl_workbook(path, LBNL_ROWS)
+    monkeypatch.setattr(sys, "argv", ["ingest_queue", "--file", str(path)])
+    main()
+    assert "counts to 31 December 2025" in capsys.readouterr().out
 
 
 def test_lbnl_source_without_a_workbook_says_how_to_download_it(tmp_path, monkeypatch) -> None:

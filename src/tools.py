@@ -40,16 +40,19 @@ There is one main table, projects, with these columns:
   request_date (date, when the project entered the queue),
   in_service_date (date, the proposed online date from the interconnection request, which can be
     revised during the interconnection process; it is not the date the project began operating),
-  withdrawn_date (date, when the project withdrew, null if it has not or the date is unknown),
-  operational_date (date, when the project began operating, null if it has not or the date is
-    unknown),
+  withdrawn_date (date, the withdrawal date the data records; it can be missing for a withdrawn
+    project and present for one that isn't, so use status to tell whether a project withdrew),
+  operational_date (date, the date the data records the project began operating; it can be
+    missing for an operating project and present for one that isn't, so use status to tell
+    whether a project is operating),
   county (text),
   state (text),
   poi (text, the point of interconnection),
   cost_per_kw (double, network upgrade cost per kW, null when no study was extracted),
   queue_age_days (integer, the days from request_date until the project withdrew or began
     operating, or for a project still in the queue, until the end of the data, which is
-    {DATA_END} for Berkeley Lab's workbook; null when either date is unknown),
+    {DATA_END} for Berkeley Lab's workbook; null when request_date or that end date is missing,
+    or the end date comes before request_date),
   is_withdrawn (boolean).
 
 status is one of active, withdrawn, operational, suspended, other.

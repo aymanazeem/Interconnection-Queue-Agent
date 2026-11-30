@@ -131,7 +131,7 @@ class Settings(BaseSettings):
     lbnl_workbook_sha256: str = "794582d3281c6a305e9615fcfec3fae9dc85be2165216d33760b677e976a08b6"
     # the pinned release gives each project's status "as of the end of 2025" (its sheet 02, Data
     # Sample by Region), so queue age stops here for projects still in the queue. a newly pinned
-    # release needs its own date.
+    # release needs its own date, and so does a workbook passed with --file (set LBNL_DATA_END).
     lbnl_data_end: date = date(2025, 12, 31)
 
     # cost caps. dry_run true means no paid call runs until it is flipped on a small sample.

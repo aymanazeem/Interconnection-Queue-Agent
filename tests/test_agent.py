@@ -1,3 +1,4 @@
+import duckdb
 import pytest
 from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -15,6 +16,7 @@ from src.agent import (
     build_agent,
 )
 from src.config import settings
+from src.ingest_queue import CREATE_PROJECTS_TABLE, FUEL_MAP, STATUS_MAP
 from src.tools import GROUNDING_FINDINGS, MAX_QUERY_ROWS, query_queue, search_studies
 from tests.openai_stub import StubOpenAI
 
@@ -280,15 +282,21 @@ def test_both_tools_have_names_and_descriptions() -> None:
     assert search_studies.description.strip()
 
 
-def test_query_queue_description_gives_the_model_the_schema_and_allowed_values() -> None:
+def test_query_queue_description_names_every_column_and_allowed_value() -> None:
+    # the model knows the panel only from this description, so a column or value left out of it
+    # is one the agent can't use.
     description = query_queue.description
-    assert "projects" in description
-    for column in ["queue_id", "capacity_mw", "cost_per_kw", "is_withdrawn", "fuel_type", "status"]:
-        assert column in description
-    for status in ["active", "withdrawn", "operational", "suspended"]:
-        assert status in description
-    for fuel in ["solar", "wind", "storage", "solar+storage", "gas", "hydro"]:
-        assert fuel in description
+    connection = duckdb.connect()
+    connection.execute(CREATE_PROJECTS_TABLE)
+    for column, *_ in connection.execute("DESCRIBE projects").fetchall():
+        assert f"  {column} (" in description
+
+    def allowed(name: str) -> set[str]:
+        listed = description.split(f"{name} is one of ")[1].split(".")[0]
+        return {value.strip() for value in listed.split(",")}
+
+    assert allowed("status") == set(STATUS_MAP.values()) | {"other"}
+    assert allowed("fuel_type") == set(FUEL_MAP.values()) | {"other"}
     # a worked example so the model does not have to guess the SQL shape.
     assert "SELECT" in description
 

@@ -152,7 +152,9 @@ RESTORE_COST_PER_KW = """
 # cost_per_kw is filled later by the extraction stage, so it loads as null here.
 # queue_age_days and is_withdrawn are derived from the normalized fields at load. a project's time
 # in the queue ends when it withdrew or began operating, and for one still in the queue, on the
-# date the data runs to. it is null when that end is unknown or comes before the request date.
+# date the data runs to. a status the panel doesn't recognise ends on whichever of the two dates
+# the project has, or else on the data end. the age is null when the request date or the end is
+# missing, or the end comes before the request date.
 INSERT_PROJECTS = """
     INSERT INTO projects
     SELECT
@@ -180,9 +182,10 @@ INSERT_PROJECTS = """
             CASE status
                 WHEN 'withdrawn' THEN withdrawn_date
                 WHEN 'operational' THEN operational_date
-                ELSE CAST(? AS DATE)
+                WHEN 'other' THEN coalesce(withdrawn_date, operational_date, data_end)
+                ELSE data_end
             END AS queue_end
-        FROM incoming
+        FROM incoming, (SELECT CAST(? AS DATE) AS data_end)
     )
 """
 
@@ -383,7 +386,10 @@ def main() -> None:
         "--file",
         type=Path,
         default=None,
-        help="path to an LBNL workbook, defaults to the pinned download in data/raw/queue",
+        help=(
+            "path to an LBNL workbook, defaults to the pinned download in data/raw/queue. for "
+            "another release, also set LBNL_DATA_END to the date its data runs to"
+        ),
     )
     args = parser.parse_args()
     try:
@@ -391,6 +397,13 @@ def main() -> None:
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(f"could not build the panel: {error}") from error
     print(format_summary())
+    if args.file is not None:
+        data_end = settings.lbnl_data_end
+        print(
+            f"\nqueue age for projects still in the queue counts to {data_end.day} "
+            f"{data_end:%B %Y}. if this workbook's data runs to another date, set LBNL_DATA_END "
+            "to it, for example LBNL_DATA_END=2026-12-31, and build again."
+        )
 
 
 if __name__ == "__main__":
