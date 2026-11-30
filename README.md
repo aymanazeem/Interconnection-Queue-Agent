@@ -53,6 +53,8 @@ src/
   tools.py          the two agent tools
   agent.py          the LangGraph agent
   cli.py            the command line entry point
+  app.py            the chat page, a small web server on your computer
+  static/           the chat page's HTML, CSS and JavaScript
 tests/              offline tests, the fixture builder and the by hand evaluation
 ```
 
@@ -69,6 +71,7 @@ Right now three projects have a full extracted cost, all of them withdrawn solar
 - OpenAI for embeddings, cost extraction, and the agent's reasoning
 - DuckDB for the structured queue panel
 - Chroma for the local vector store
+- Starlette and Uvicorn for the chat page in the browser ([why this approach](docs/decisions.md#the-chat-page))
 - gridstatus and the LBNL Queued Up dataset for the queue data
 
 ## Quickstart
@@ -121,6 +124,12 @@ For a running conversation that keeps context across turns, use chat instead.
 
 ```
 DRY_RUN=false python -m src.cli chat
+```
+
+To chat in your browser instead, start the chat page. It opens at http://127.0.0.1:8000 and keeps a separate conversation in each browser tab. It listens only on your computer. Ctrl+C in the terminal stops it, once any answer in progress has finished.
+
+```
+make app DRY_RUN=false
 ```
 
 ## Example
