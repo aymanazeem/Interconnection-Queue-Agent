@@ -9,7 +9,7 @@ file parses arguments, routes to them, and prints.
 import argparse
 
 from src.agent import Conversation, ask
-from src.config import PLACEHOLDER_API_KEY, require_key_for_paid_run, settings
+from src.config import MODEL_PRICES, PLACEHOLDER_API_KEY, require_key_for_paid_run, settings
 from src.fetch_queue import workbook_is_verified
 from src.ingest_pdfs import existing_queue_ids, get_querying_store, open_store
 from src.ingest_queue import query_projects
@@ -25,6 +25,13 @@ def _key_status() -> str:
     if settings.openai_api_key == PLACEHOLDER_API_KEY:
         return "missing, .env still has the placeholder from .env.example, put your own key there"
     return "present" if settings.openai_api_key else "missing, set OPENAI_API_KEY in .env"
+
+
+def _model_status(model: str) -> str:
+    """The model name, flagged if it has no price, as for a retired model named in an older .env."""
+    if model in MODEL_PRICES:
+        return model
+    return f"{model}, which has no price in src/config.py. delete its line in .env to use the default"
 
 
 def _workbook_status() -> str:
@@ -66,9 +73,9 @@ def run_setup_check() -> None:
     print("setup check")
     print(f"  openai key: {_key_status()}")
     print(f"  dry run: {settings.dry_run}")
-    print(f"  chat model: {settings.chat_model}")
-    print(f"  extract model: {settings.extract_model}")
-    print(f"  embed model: {settings.embed_model}")
+    print(f"  chat model: {_model_status(settings.chat_model)}")
+    print(f"  extract model: {_model_status(settings.extract_model)}")
+    print(f"  embed model: {_model_status(settings.embed_model)}")
     print(f"  queue workbook: {_workbook_status()}")
     print(f"  queue panel: {_panel_status()}")
     print(f"  study pdfs: {_pdf_status()}")

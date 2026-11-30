@@ -3,6 +3,7 @@ from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agent import (
@@ -15,6 +16,7 @@ from src.agent import (
 )
 from src.config import settings
 from src.tools import GROUNDING_FINDINGS, MAX_QUERY_ROWS, query_queue, search_studies
+from tests.openai_stub import StubOpenAI
 
 
 class RoutingFakeChatModel(BaseChatModel):
@@ -358,3 +360,19 @@ def test_system_prompt_carries_the_findings_and_the_withdrawal_caveats() -> None
     assert "preliminary" in lowered or "upper bound" in lowered
     # comparing a count based share to a capacity share needs the basis called out.
     assert "counting projects" in lowered or "capacity share" in lowered
+
+
+def test_the_agent_asks_with_reasoning_off_and_both_tools_on_chat_completions(monkeypatch) -> None:
+    # gpt-6-luna takes tools on chat completions, and temperature 0, only with reasoning off.
+    stub = StubOpenAI("the panel holds 15 projects.")
+    monkeypatch.setattr(settings, "dry_run", False)
+    monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
+    monkeypatch.setattr(
+        "src.agent.ChatOpenAI", lambda **kwargs: ChatOpenAI(**kwargs, http_client=stub.http_client)
+    )
+    assert ask("how many projects are in the panel?") == "the panel holds 15 projects."
+    assert len(stub.paths) == 1 and stub.paths[0].endswith("/chat/completions")
+    body = stub.bodies[0]
+    assert (body["reasoning_effort"], body["temperature"]) == ("none", 0)
+    assert body["service_tier"] == "default"
+    assert {tool["function"]["name"] for tool in body["tools"]} == {"query_queue", "search_studies"}

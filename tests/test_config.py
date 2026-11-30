@@ -1,4 +1,5 @@
 import pytest
+from langchain_core.messages.ai import InputTokenDetails, UsageMetadata
 
 from src.config import (
     PLACEHOLDER_API_KEY,
@@ -7,6 +8,7 @@ from src.config import (
     require_key_for_paid_run,
     settings,
     token_cost,
+    usage_cost,
 )
 
 # every setting .env.example mentions, cleared so a developer's shell cannot change the result.
@@ -123,12 +125,32 @@ def test_search_k_reads_at_least_as_wide_as_extraction_retrieval() -> None:
 
 
 def test_token_cost_reads_the_price_from_the_model_table() -> None:
-    assert token_cost("gpt-4.1-mini", 1_000_000, 0) == pytest.approx(0.40)
-    assert token_cost("gpt-4.1-mini", 0, 1_000_000) == pytest.approx(1.60)
+    assert token_cost("gpt-6-luna", 1_000_000, 0) == pytest.approx(0.10)
+    assert token_cost("gpt-6-luna", 0, 1_000_000) == pytest.approx(0.50)
+
+
+def test_token_cost_bills_cache_reads_and_writes_at_their_own_rates() -> None:
+    # the token counts of openai's worked example, with every write at the default 30 minute
+    # lifetime: 12,000 input tokens, 4,000 read from the cache and 7,000 written to it, so 1,000
+    # are plain input. gpt-6-luna reads at $0.01 and writes at $0.125 a million.
+    cost = token_cost("gpt-6-luna", 12_000, 0, cache_read_tokens=4_000, cache_write_tokens=7_000)
+    assert cost == pytest.approx((1_000 * 0.10 + 4_000 * 0.01 + 7_000 * 0.125) / 1_000_000)
+
+
+def test_usage_cost_reads_the_cache_counts_from_langchain_usage_metadata() -> None:
+    usage = UsageMetadata(
+        input_tokens=12_000,
+        output_tokens=100,
+        total_tokens=12_100,
+        input_token_details=InputTokenDetails(cache_read=4_000, cache_creation=7_000),
+    )
+    # $0.0001 plain input, $0.00004 cache reads, $0.000875 cache writes and $0.00005 output.
+    assert usage_cost("gpt-6-luna", usage) == pytest.approx(0.001065)
+    assert usage_cost("gpt-6-luna", None) == 0.0
 
 
 def test_token_cost_raises_for_a_model_with_no_listed_price() -> None:
-    with pytest.raises(KeyError):
+    with pytest.raises(KeyError, match="delete that line to use the default"):
         token_cost("some-unlisted-model", 100, 100)
 
 

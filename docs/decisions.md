@@ -18,11 +18,45 @@ This file records the main choices behind the agent: what I decided, what I cons
 - **SQL only.** The agent could give numbers but not explain them.
 - **Whole reports in the model's input.** A report can run to hundreds of pages (AF1-236's system impact study has 206), so every question would cost far more.
 
-**Evidence.** The evaluation checks this split. Its first question must use `query_queue` and not `search_studies`. Once costs have been extracted, two more checks fail an answer that presents one line of a report as the project's total. The evaluation needs extracted costs, so I'll run it after the move to current models (see the README's limitations).
+**Evidence.** The evaluation checks this split. Its first question must use `query_queue` and not `search_studies`. Once costs have been extracted, two more checks fail an answer that presents one line of a report as the project's total. I haven't run the evaluation yet, because it needs the paid steps first (see the README's limitations).
 
 **Trade-offs.**
 - The panel's costs are only as good as the extraction, which reads passages too.
 - Only the instructions and the evaluation stop the agent quoting a passage's figure as a total. The code doesn't.
+
+## The models: gpt-6-luna with reasoning off
+
+**Decision.** The agent and the cost extraction both use OpenAI's `gpt-6-luna`, and the study reports are embedded with `text-embedding-3-small`. Every request to `gpt-6-luna`:
+- switches its reasoning off (`reasoning_effort` set to `none`);
+- sets the temperature, which controls how much randomness the model adds when it picks its words, to 0;
+- goes through Chat Completions, the older of OpenAI's two interfaces for sending a conversation to a model;
+- asks for OpenAI's standard service tier (OpenAI sells several processing speeds, each at its own price), the one whose prices `src/config.py` lists. A request that names no tier gets whichever tier the OpenAI account's project settings choose, and other tiers have other prices.
+
+The model names and prices live in `src/config.py`.
+
+**Why.**
+- **The jobs suit a small model.** In the extraction, the model copies figures from a few passages into a fixed set of fields. As the agent, it picks a tool, writes a database query or a search, and writes an answer that cites its evidence.
+- **It replaces the retiring models, and it is the cheapest.** OpenAI shut down `gpt-4.1-nano`, the old extraction model, on 23 October 2026, and shuts down `gpt-4.1-mini`, the old agent model, on 14 January 2027. It lists `gpt-6-luna` as the replacement for `gpt-4.1` and `gpt-4.1-mini`. OpenAI charges by the token, a chunk of text a few characters long. At $0.10 per million input tokens and $0.50 per million output tokens, `gpt-6-luna` is the cheapest chat model on OpenAI's price list that isn't due to retire.
+- **Reasoning off suits these jobs.** `gpt-6-luna` is a reasoning model: unless told otherwise, it works through hidden steps before it answers, and they are billed as output tokens. Copying figures and querying a table need little of that. OpenAI's deployment checklist advises keeping a model's current reasoning effort when moving work to GPT-6, which for a model that doesn't reason, such as `gpt-4.1-mini`, means none.
+- **It is the only setting the agent can use on Chat Completions.** OpenAI's model page and GPT-6 guide say that with reasoning on, `gpt-6-luna` doesn't support tool calls there, which the agent needs, or any temperature setting.
+
+**Alternatives.**
+- **`gpt-5.6-luna`,** OpenAI's listed replacement for `gpt-4.1-nano`. It costs $0.20 and $1.20 per million, two to two and a half times as much, and is an older generation.
+- **A larger model,** such as `gpt-6-sol` ($2 and $10 per million) or `gpt-6.1-terra` ($1 and $5). These cost 10 to 20 times as much, for jobs a small model should manage. OpenAI's GPT-6 guide says `gpt-6-sol` accepts the same settings, so it would need only its prices added to `src/config.py`. The newer `gpt-6.1-sol` and `gpt-6.2-sol` can't switch reasoning off, and `gpt-6.1-terra` can only call tools through the Responses API. I'd switch only if the evaluation shows the small model failing.
+- **Reasoning on, at `low`.** OpenAI's [deployment checklist](https://developers.openai.com/api/docs/guides/deployment-checklist) suggests it for jobs that are mostly extraction. It adds output tokens, rules out temperature 0, and blocks the agent's tool calls on Chat Completions. I'd test it for the extraction if the extracted figures come out wrong.
+- **The Responses API,** OpenAI's newer interface, which it recommends for new work and requires for reasoning with tools. It changes how requests and replies are sent, so it would need its own tests, and it brings nothing while reasoning is off.
+- **`text-embedding-3-large`** for the embeddings, at 6.5 times the price ($0.13 per million). I'd consider it only if search keeps missing the passages that hold the costs.
+- **Turning off prompt caching for the extraction.** OpenAI keeps the start of any prompt of 1,024 tokens or more in a short-term cache, and bills writing it at $0.125 per million tokens, a quarter more than plain input. Each extraction prompt is used once, so the writes only add cost. I left them on, because a prompt holds at most seven passages of up to 1,000 characters plus the instructions, so for 25 reports the writes cost less than a cent more than plain input would.
+
+**Evidence.**
+- I read OpenAI's [deprecations page](https://developers.openai.com/api/docs/deprecations), [pricing page](https://developers.openai.com/api/docs/pricing), [gpt-6-luna model page](https://platform.openai.com/docs/models/gpt-6-luna), [GPT-6 guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra), [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching), [deployment checklist](https://developers.openai.com/api/docs/guides/deployment-checklist) and [Chat Completions reference](https://platform.openai.com/docs/api-reference/chat/create) on 28 November 2026, and the pricing page, GPT-6 guide and deployment checklist again on 30 November.
+- Offline tests check that every request carries the settings above, and that the agent's requests include both tools.
+
+**Uncertain.**
+- **Whether OpenAI accepts the requests.** I haven't sent any request to `gpt-6-luna`. The settings above come from OpenAI's documentation, and the offline tests only check, against a stand-in for OpenAI, that the code sends them. I also haven't compared the costs the code reports, including its pricing of cached tokens, with a real OpenAI bill.
+- **How well it works.** I haven't run the paid steps yet. I'll check the extraction by adding the reports of three projects outside the default sample (AC2-093, AF1-236 and AF2-353), and comparing the costs it extracts with the figures I read from them by hand. The evaluation questions (`make eval`) check whether the agent picks the right tool, writes a correct query and grounds its answer in the evidence.
+- **Repeatability.** Temperature 0 makes answers less random, but not identical from run to run.
+- **The cost estimates.** The estimate before an extraction run counts the tokens in the first project's prompt and assumes every prompt is that long. It adds the description of the reply's fields that goes with each request, and allows a fixed amount for each reply. The `tiktoken` library, which counts tokens offline, doesn't know `gpt-6-luna`, so the count uses `o200k_base`, the encoding `tiktoken` uses for `gpt-4o`, `gpt-4.1` and `gpt-5`. The estimate prices every prompt token at the cache-write rate, since each prompt is new. Paid runs report the tokens OpenAI measured, and price cached tokens at their own rates.
 
 ## A pinned copy of Berkeley Lab's data
 

@@ -52,7 +52,7 @@ These figures come from runs on 30 November 2026 at the default settings.
 
 **The study reports.** PJM groups applications into queue windows, with names such as AC2, AF1 and AG1. `make fetch` only looks for reports for projects that applied before 1 October 2020, when the AG2 window opened. I tried 21 projects from the AG2, AH1 and AH2 windows, and none has a report at either address `make fetch` uses. By default it takes the 25 active or withdrawn projects that applied most recently before that date. All 25 applied on 30 September 2020. So did 192 other active or withdrawn projects, which it leaves out because it takes the first 25 by queue ID. Of the 25, 14 are 5 MW or smaller. Their reports are 13 feasibility studies, PJM's first, rough estimate of what a connection needs; 6 system impact studies, the more detailed study that follows; and 6 that combine the two.
 
-**Costs.** The panel has no extracted costs yet. They need the reports embedded and then read by the extraction model, which has been shut down (see [Limitations](#limitations)). To show the calculation, here is one report read by hand. AC2-093 was a 675 MW solar project in North Carolina, now withdrawn. Its system impact study, from May 2018, estimates $280,825,093 of costs. Of that, $2,300,000 is for attachment facilities, the equipment where the plant meets the grid, and the other $278,525,093 is for network upgrades. Divided by its 675 MW, that is about $413 of network upgrades per kW.
+**Costs.** The panel has no extracted costs yet, because embedding the reports and extracting their costs are paid steps I haven't run (see [Limitations](#limitations)). To show the calculation, here is one report read by hand. AC2-093 was a 675 MW solar project in North Carolina, now withdrawn. Its system impact study, from May 2018, estimates $280,825,093 of costs. Of that, $2,300,000 is for attachment facilities, the equipment where the plant meets the grid, and the other $278,525,093 is for network upgrades. Divided by its 675 MW, that is about $413 of network upgrades per kW.
 
 ## Quickstart
 
@@ -72,7 +72,7 @@ make data
 make panel
 make fetch
 make embed DRY_RUN=false      # an estimated $0.03 for the 25 default reports
-# make extract DRY_RUN=false  # skip for now: its model has been shut down (see Limitations)
+make extract DRY_RUN=false
 ```
 
 Then ask questions, in the browser or the terminal:
@@ -99,24 +99,24 @@ make embed DRY_RUN=false
 Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed` and `make extract` say how much they would send and estimate its cost, and the agent gives a fixed reply. OpenAI charges by the token, a chunk of text a few characters long. The prices this project uses are in `src/config.py`.
 
 - **Embedding the 25 default reports** is estimated at $0.0272: 1,357,677 tokens at $0.02 per million. The dry run, which reads all 25 PDFs, took 11 minutes on my laptop.
-- **Extraction and questions.** I'll measure these after the move to current models. Extraction sends the model up to seven passages per report, never a whole PDF.
+- **Extraction and questions.** I haven't measured these yet. Extraction sends the model up to seven passages per report, never a whole PDF.
 - **Limits.** `make embed` and `make extract` handle at most 25 reports per run (`MAX_PDFS`) and skip any they have already done. The agent stops after 10 steps, at most five calls to the model, on any one question.
 
 ## Tests and evaluation
 
 `make test` runs the offline tests. They use small sample files in `data/fixtures/`, and stand-ins for the model and the network, so they need no key, no network and no downloads. GitHub runs them on Python 3.11 and 3.14 for every pull request.
 
-`make eval DRY_RUN=false` puts six questions to the real agent. It prints each answer, the result of each check, and the tokens and cost. The checks test, for example, that the agent used the right tool, stated the right count, and didn't present one line of a report as a project's total. Some checks compare answers with the extracted costs. With no extracted costs, two of them are skipped, and two others pass whatever the answer says, because there is nothing to compare with. One question is about AF1-236, whose report isn't in the default sample; the Quickstart shows how to add it. The evaluation needs extracted costs, so I'll run it after the move to current models.
+`make eval DRY_RUN=false` puts six questions to the real agent. It prints each answer, the result of each check, and the tokens and cost. The checks test, for example, that the agent used the right tool, stated the right count, and didn't present one line of a report as a project's total. Some checks compare answers with the extracted costs. With no extracted costs, two of them are skipped, and two others pass whatever the answer says, because there is nothing to compare with. One question is about AF1-236, whose report isn't in the default sample; the Quickstart shows how to add it. I haven't run the evaluation yet, because it needs the paid steps first.
 
 ## Limitations
 
 - **Study costs are preliminary estimates, not final bills.** They are the grid operator's estimates at the time of the study, and a later study can change them.
 - **PJM only.** The panel holds PJM's projects, and the reports are PJM's.
 - **`make fetch` only looks for reports of projects that applied before October 2020, and the default sample is narrow.** See [What the data holds now](#what-the-data-holds-now).
-- **Extraction can't run at the default settings.** OpenAI shut down `gpt-4.1-nano`, the extraction model, on 23 October 2026, and shuts down `gpt-4.1-mini`, the agent's model, on 14 January 2027 ([OpenAI](https://developers.openai.com/api/docs/deprecations)). Moving to current models is the next change ([future work](docs/future_work.md)).
+- **The paid steps haven't run yet.** Embedding the reports, extracting their costs, asking the agent questions and the evaluation all call OpenAI's paid models, and I haven't run any of them. The agent and the extraction use `gpt-6-luna` ([why](docs/decisions.md#the-models-gpt-6-luna-with-reasoning-off)), and no request has gone to it yet. So I haven't confirmed that OpenAI accepts the settings the code sends, or that the costs the code reports match OpenAI's bill. Nor have I measured how accurately the model extracts costs, how well the agent answers, or what either costs. The offline tests use a stand-in for OpenAI, so they check what the code sends, not what OpenAI does with it.
 - **The model can misread a report.** It can miss or misread a figure, and its output can vary between runs, so check any cost that matters against its report.
 - **My cost per kW is defined differently from Berkeley Lab's.** Berkeley Lab counts every cost except attachment facilities as network cost, divides by the plant's nameplate capacity (its rated maximum output) and converts to 2022 dollars. I use the report's own network upgrade total, or if it gives none, its total minus the cost of the physical connection. Either can leave out connection work that Berkeley Lab counts. I divide by the megawatts the study assessed, or by the panel's capacity if it gives none, and don't adjust for inflation.
-- **Two background findings in the agent's instructions don't match Berkeley Lab's PJM study.** One says cost is "the dominant driver" of withdrawal, where the study says high costs are "likely a key driver". The other says network upgrades are about 70% of recently withdrawn projects' costs, where the study's figure is 94%. Fixing them needs a fresh paid evaluation, so the fix comes with the model change.
+- **Two background findings in the agent's instructions don't match Berkeley Lab's PJM study.** One says cost is "the dominant driver" of withdrawal, where the study says high costs are "likely a key driver". The other says network upgrades are about 70% of recently withdrawn projects' costs, where the study's figure is 94%.
 - **Withdrawal risk is reasoning, not prediction.** The agent weighs a project's costs against research findings and describes the risk. It is told never to say a project will certainly withdraw. It isn't a statistical model trained on past withdrawals.
 - **Queue age, the days since a project applied, counts to the day you build the panel,** even for projects that withdrew or started operating years ago.
 
@@ -144,7 +144,7 @@ Downloads and built data go in `data/raw/`, `data/processed/` and `data/vectors/
 
 ## Built with
 
-Python 3.11 to 3.14, LangChain and LangGraph for the agent, and OpenAI's models: `gpt-4.1-mini` for answers, `gpt-4.1-nano` for extraction and `text-embedding-3-small` for embeddings. DuckDB holds the panel, Chroma holds the passages and PyMuPDF reads the PDFs. Starlette and Uvicorn serve the chat page. `requirements.txt` pins the exact versions.
+Python 3.11 to 3.14, LangChain and LangGraph for the agent, and OpenAI's models: `gpt-6-luna`, with its reasoning (the hidden working-out it can do before it answers) switched off, for answers and extraction, and `text-embedding-3-small` for embeddings. DuckDB holds the panel, Chroma holds the passages and PyMuPDF reads the PDFs. Starlette and Uvicorn serve the chat page. `requirements.txt` pins the exact versions.
 
 ## Sources and credits
 
@@ -160,7 +160,7 @@ Research and other sources:
 - Berkeley Lab (2023), "Interconnection Cost Analysis in the PJM Territory", [summary](https://emp.lbl.gov/publications/interconnection-cost-analysis-pjm) and [brief](https://eta-publications.lbl.gov/sites/default/files/berkeley_lab_2023.1.12-_pjm_interconnection_costs.pdf): the costs of withdrawn PJM projects, how it defines each cost, and the time it took to read costs by hand.
 - FERC Order No. 2023, Federal Register, 6 September 2023, [official text](https://www.govinfo.gov/content/pkg/FR-2023-09-06/html/2023-16628.htm): how a withdrawal affects the projects behind it (paragraph 47).
 - [PJM's home page](https://www.pjm.com/): it serves 13 states and the District of Columbia.
-- OpenAI's [pricing](https://developers.openai.com/api/docs/pricing) and [deprecations](https://developers.openai.com/api/docs/deprecations) pages: the model prices in `src/config.py` and the shutdown dates. The pricing page doesn't list `gpt-4.1-nano`, which has been shut down, so its price in `src/config.py` is an assumption, used only for the extraction's cost estimates.
+- OpenAI's [pricing](https://developers.openai.com/api/docs/pricing), [deprecations](https://developers.openai.com/api/docs/deprecations) and [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) pages: the model prices and cache rates in `src/config.py`, and the models OpenAI is retiring.
 
 ## Licence
 

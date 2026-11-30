@@ -1,13 +1,14 @@
 """Extract cost fields from PJM study excerpts and write them back into the queue panel.
 
 Each project sends only its top retrieved chunks to the chat model, never the whole
-PDF, which is what keeps a nano tier model both cheap and focused on the passages that
+PDF, which is what keeps a small model both cheap and focused on the passages that
 actually mention cost. The full extracted record lands in the study_extracts table,
 and cost_per_kw is copied onto the matching row of the projects table, since that is
 the field the structured query tool already expects to find populated.
 """
 
 import argparse
+import json
 from pathlib import Path
 
 import duckdb
@@ -15,11 +16,21 @@ import pandas as pd
 import tiktoken
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
+from langchain_core.messages.ai import UsageMetadata, add_usage
 from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from pydantic import BaseModel, Field
 
-from src.config import require_key_for_paid_run, settings, token_cost
+from src.config import (
+    REASONING_EFFORT,
+    SERVICE_TIER,
+    TEMPERATURE,
+    require_key_for_paid_run,
+    require_price,
+    settings,
+    token_cost,
+    usage_cost,
+)
 from src.ingest_pdfs import existing_queue_ids, open_store
 from src.ingest_queue import (
     CREATE_STUDY_EXTRACTS_TABLE,
@@ -60,8 +71,9 @@ leave that field blank. Copy each figure exactly as written and do not add or su
 # a small structured record, used only to size the dry run cost estimate.
 ESTIMATED_OUTPUT_TOKENS = 120
 
-# used only if the configured extract model is not in tiktoken's built in table.
-FALLBACK_ENCODING = "cl100k_base"
+# used only if the configured extract model is not in tiktoken's built in table, as gpt-6-luna is
+# not in tiktoken 0.14. it is the encoding tiktoken gives the gpt-4o, gpt-4.1, gpt-5 and o series.
+FALLBACK_ENCODING = "o200k_base"
 
 # the current lbnl snapshot carries no hand extracted cost column, so this only matters
 # if a future release of the workbook adds one under this name.
@@ -111,6 +123,11 @@ class StudyExtract(BaseModel):
     notes: str | None = Field(
         default=None, description="a one sentence summary of the main cost driver."
     )
+
+
+# every extraction request carries this description of the reply's fields, and openai counts it
+# as prompt tokens, so the dry run's estimate adds it to each project's prompt.
+REPLY_SCHEMA = json.dumps(StudyExtract.model_json_schema())
 
 
 def network_upgrade_total(extract: StudyExtract) -> float | None:
@@ -195,23 +212,21 @@ def retrieve_chunks(
 
 def extract_for_project(
     chain: Runnable, queue_id: str, prompt: str
-) -> tuple[StudyExtract | None, int, int]:
-    """Run the structured output chain and return the record with the tokens the call used.
+) -> tuple[StudyExtract | None, UsageMetadata | None]:
+    """Run the structured output chain and return the record with the usage the call reported.
 
     The chain is built with include_raw, so the reply's usage metadata gives the real token
     counts. The record is None, and the reason is printed, when the reply holds no record that
     fits the schema, for example a refusal. The known queue id wins over whatever the model guesses.
     """
     result = chain.invoke(prompt)
-    usage = result["raw"].usage_metadata or {}
-    input_tokens = usage.get("input_tokens", 0)
-    output_tokens = usage.get("output_tokens", 0)
+    usage = result["raw"].usage_metadata
     if result["parsed"] is None:
         reason = str(result["parsing_error"] or "the reply held no record").partition("\n")[0]
         print(f"{queue_id}: no structured reply, skipped, {reason}")
-        return None, input_tokens, output_tokens
+        return None, usage
     extract = result["parsed"].model_copy(update={"queue_id": queue_id})
-    return extract, input_tokens, output_tokens
+    return extract, usage
 
 
 def already_extracted_queue_ids() -> set[str]:
@@ -275,8 +290,14 @@ def _extract_encoding() -> tiktoken.Encoding:
 
 
 def _estimate_cost(input_tokens: int, output_tokens: int) -> float:
-    """Return the dollar cost for the given token counts at the extract model's list price."""
-    return token_cost(settings.extract_model, input_tokens, output_tokens)
+    """Estimate the dollar cost of these token counts at the extract model's list price.
+
+    Each project's prompt is new, so OpenAI may write all of it to its prompt cache, which costs
+    more than plain input. Every input token is priced at that cache write rate.
+    """
+    return token_cost(
+        settings.extract_model, input_tokens, output_tokens, cache_write_tokens=input_tokens
+    )
 
 
 def extract_all(limit: int | None = None, rebuild: bool = False) -> dict[str, float]:
@@ -306,7 +327,7 @@ def _preview_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     chunks = preview_chunks(store, sample_id, settings.retrieval_k + CAPACITY_SUPPLEMENT_CHUNKS)
     prompt = build_prompt(sample_id, chunks)
     encoding = _extract_encoding()
-    tokens_per_project = len(encoding.encode(prompt))
+    tokens_per_project = len(encoding.encode(prompt)) + len(encoding.encode(REPLY_SCHEMA))
     input_tokens = tokens_per_project * len(pending)
     output_tokens = ESTIMATED_OUTPUT_TOKENS * len(pending)
     cost = _estimate_cost(input_tokens, output_tokens)
@@ -322,8 +343,14 @@ def _preview_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
 
 def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     """Extract and write back cost fields for every pending project, then report measured usage."""
-    # zero temperature, this is a factual extraction task and should not vary between runs.
-    chat = ChatOpenAI(model=settings.extract_model, api_key=settings.openai_api_key, temperature=0)
+    require_price(settings.extract_model)
+    chat = ChatOpenAI(
+        model=settings.extract_model,
+        api_key=settings.openai_api_key,
+        temperature=TEMPERATURE,
+        reasoning_effort=REASONING_EFFORT,
+        service_tier=SERVICE_TIER,
+    )
     chain = chat.with_structured_output(StudyExtract, include_raw=True)
     embeddings = OpenAIEmbeddings(model=settings.embed_model, api_key=settings.openai_api_key)
     # both queries are fixed, so embed each once and reuse them for every project.
@@ -331,14 +358,12 @@ def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     capacity_vector = embeddings.embed_query(CAPACITY_RETRIEVAL_QUERY)
 
     extracted = 0
-    input_tokens = 0
-    output_tokens = 0
+    usage = add_usage(None, None)
     for queue_id in pending:
         chunks = retrieve_chunks(store, cost_vector, capacity_vector, queue_id, settings.retrieval_k)
         prompt = build_prompt(queue_id, chunks)
-        extract, call_input, call_output = extract_for_project(chain, queue_id, prompt)
-        input_tokens += call_input
-        output_tokens += call_output
+        extract, call_usage = extract_for_project(chain, queue_id, prompt)
+        usage = add_usage(usage, call_usage)
         if extract is None:
             # nothing is stored, so the project stays pending for the next run.
             continue
@@ -346,12 +371,15 @@ def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
         extracted += 1
         print(f"{queue_id}: extracted, cost_per_kw {cost_per_kw}")
 
-    cost = _estimate_cost(input_tokens, output_tokens)
+    cost = usage_cost(settings.extract_model, usage)
+    cached = usage.get("input_token_details") or {}
     print(
-        f"extracted {extracted} of {len(pending)} projects, measured input tokens {input_tokens}, "
-        f"output tokens {output_tokens}, cost ${cost:.4f}"
+        f"extracted {extracted} of {len(pending)} projects, measured input tokens "
+        f"{usage['input_tokens']} ({cached.get('cache_creation') or 0} written to and "
+        f"{cached.get('cache_read') or 0} read from the prompt cache), "
+        f"output tokens {usage['output_tokens']}, cost ${cost:.4f}"
     )
-    return {"projects": extracted, "input_tokens": input_tokens, "cost": cost}
+    return {"projects": extracted, "input_tokens": usage["input_tokens"], "cost": cost}
 
 
 def find_lbnl_workbook() -> Path | None:

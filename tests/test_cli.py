@@ -46,6 +46,15 @@ def test_setup_check_flags_a_workbook_that_is_not_the_pinned_release(monkeypatch
     assert "queue workbook: present, but not the pinned release" in capsys.readouterr().out
 
 
+def test_setup_check_flags_a_model_with_no_price(monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "extract_model", "a-retired-model")
+    cli.run_setup_check()
+    out = capsys.readouterr().out
+    assert "extract model: a-retired-model, which has no price in src/config.py" in out
+    assert f"chat model: {settings.chat_model}\n" in out
+
+
 def test_setup_check_reports_present_pieces_without_an_api_call(monkeypatch, tmp_path, capsys) -> None:
     monkeypatch.setattr(settings, "openai_api_key", "a-key")
     monkeypatch.setattr(settings, "data_dir", tmp_path)

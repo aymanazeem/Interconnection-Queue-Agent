@@ -9,6 +9,7 @@ one value.
 from datetime import date
 from pathlib import Path
 
+from langchain_core.messages.ai import UsageMetadata
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -19,25 +20,81 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER_API_KEY = "sk-your-key-here"
 
 # openai list prices in dollars per million tokens, keyed by model so a model swap picks up the
-# right price with no change in the calling code. the embedding model bills input only.
+# right price with no change in the calling code. standard tier, from
+# https://developers.openai.com/api/docs/pricing as of 28 November 2026. gpt-6-luna caches any
+# prompt of 1,024 tokens or more by default, and bills cached tokens at their own rates:
+# cache_write for a prompt written with the default 30 minute lifetime, cache_read for one read
+# back (https://developers.openai.com/api/docs/guides/prompt-caching). it charges more for prompts
+# over 272,000 input tokens, far beyond any request here. the embedding model bills input only.
 MODEL_PRICES: dict[str, dict[str, float]] = {
-    "gpt-4.1": {"input": 2.00, "output": 8.00},
-    "gpt-4.1-mini": {"input": 0.40, "output": 1.60},
-    "gpt-4.1-nano": {"input": 0.10, "output": 0.40},
+    "gpt-6-luna": {"input": 0.10, "cache_read": 0.01, "cache_write": 0.125, "output": 0.50},
     "text-embedding-3-small": {"input": 0.02, "output": 0.00},
 }
 
+# gpt-6-luna reasons before it answers unless reasoning is off. with it off the model accepts
+# temperature 0 and can call tools on the chat completions API, which the agent uses. a swapped
+# chat model has to do both with reasoning off, as gpt-6-sol does.
+REASONING_EFFORT = "none"
 
-def token_cost(model: str, input_tokens: int, output_tokens: int) -> float:
+# standard processing, the tier MODEL_PRICES lists. a request that leaves it unset gets the tier
+# set in the openai project's settings, and a faster or cheaper tier is billed at other prices.
+SERVICE_TIER = "default"
+
+# zero temperature. the extraction copies figures and the agent answers from evidence, so both
+# should vary as little as possible between runs.
+TEMPERATURE = 0
+
+
+def token_cost(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> float:
     """Dollar cost for the given token counts at a model's list price.
 
-    Raises for a model with no listed price rather than guessing, so an unpriced model is caught
-    at the point of use instead of silently reporting a wrong cost.
+    input_tokens counts every prompt token. The ones read from or written to OpenAI's prompt cache
+    are billed at their own rates and the rest at the plain input rate. Raises for a model with no
+    listed price rather than guessing, so an unpriced model is caught at the point of use instead
+    of silently reporting a wrong cost.
     """
     price = MODEL_PRICES.get(model)
     if price is None:
-        raise KeyError(f"no list price for model {model!r}, add it to MODEL_PRICES in config")
-    return (input_tokens * price["input"] + output_tokens * price["output"]) / 1_000_000
+        raise KeyError(
+            f"no price for model {model!r} in MODEL_PRICES in src/config.py. "
+            "if .env names an older model, delete that line to use the default"
+        )
+    plain_input_tokens = input_tokens - cache_read_tokens - cache_write_tokens
+    return (
+        plain_input_tokens * price["input"]
+        + cache_read_tokens * price.get("cache_read", price["input"])
+        + cache_write_tokens * price.get("cache_write", price["input"])
+        + output_tokens * price["output"]
+    ) / 1_000_000
+
+
+def require_price(model: str) -> None:
+    """Raise before the first paid call if the model has no listed price, as token_cost would after it."""
+    token_cost(model, 0, 0)
+
+
+def usage_cost(model: str, usage: UsageMetadata | None) -> float:
+    """Dollar cost of the token counts OpenAI reported for one or more replies.
+
+    The counts come from LangChain's usage metadata, whose input details say how many prompt
+    tokens were read from or written to the cache.
+    """
+    if not usage:
+        return 0.0
+    details = usage.get("input_token_details") or {}
+    return token_cost(
+        model,
+        usage["input_tokens"],
+        usage["output_tokens"],
+        cache_read_tokens=details.get("cache_read") or 0,
+        cache_write_tokens=details.get("cache_creation") or 0,
+    )
 
 
 class Settings(BaseSettings):
@@ -56,8 +113,8 @@ class Settings(BaseSettings):
     pjm_api_key: str = ""
 
     # the env names carry an OPENAI_ prefix, the public attributes stay short.
-    chat_model: str = Field(default="gpt-4.1-mini", validation_alias="OPENAI_CHAT_MODEL")
-    extract_model: str = Field(default="gpt-4.1-nano", validation_alias="OPENAI_EXTRACT_MODEL")
+    chat_model: str = Field(default="gpt-6-luna", validation_alias="OPENAI_CHAT_MODEL")
+    extract_model: str = Field(default="gpt-6-luna", validation_alias="OPENAI_EXTRACT_MODEL")
     embed_model: str = Field(default="text-embedding-3-small", validation_alias="OPENAI_EMBED_MODEL")
 
     # one ISO keeps the first build tight. the queue panel and the study PDFs both come

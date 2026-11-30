@@ -12,7 +12,11 @@ from src.ingest_queue import build_projects_table, normalize_frame, read_fixture
 
 
 class MeteredLoopingModel(BaseChatModel):
-    """Always calls query_queue and reports 100 input and 10 output tokens per reply."""
+    """Always calls query_queue and reports the same usage for every reply.
+
+    Each reply reports 100 input tokens, 60 of them read from the prompt cache and 40 written to
+    it, and 10 output tokens.
+    """
 
     @property
     def _llm_type(self) -> str:
@@ -26,7 +30,12 @@ class MeteredLoopingModel(BaseChatModel):
         reply = AIMessage(
             content="",
             tool_calls=[{"name": "query_queue", "args": {"sql": "SELECT 1"}, "id": f"call-{call_number}"}],
-            usage_metadata={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110},
+            usage_metadata={
+                "input_tokens": 100,
+                "output_tokens": 10,
+                "total_tokens": 110,
+                "input_token_details": {"cache_read": 60, "cache_creation": 40},
+            },
         )
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
@@ -60,11 +69,12 @@ def looping_agent(monkeypatch):
 
 
 def test_a_question_stopped_at_the_step_limit_still_counts_its_tokens(looping_agent) -> None:
-    answer, tools, input_tokens, output_tokens = eval_questions.answer_question(build_agent(), "loop")
+    answer, tools, usage = eval_questions.answer_question(build_agent(), "loop")
     assert answer is None
     assert tools and set(tools) == {"query_queue"}
-    # five model replies ran before the stop, each reporting 100 in and 10 out.
-    assert (input_tokens, output_tokens) == (500, 50)
+    # five model replies ran before the stop.
+    assert (usage["input_tokens"], usage["output_tokens"]) == (500, 50)
+    assert usage["input_token_details"] == {"cache_read": 300, "cache_creation": 200}
 
 
 def test_a_question_stopped_at_the_step_limit_fails_every_check(looping_agent, capsys) -> None:
@@ -80,3 +90,14 @@ def test_a_question_stopped_at_the_step_limit_fails_every_check(looping_agent, c
     output = capsys.readouterr().out
     assert STEP_LIMIT_REPLY in output
     assert "checks passed 0 of 3" in output
+    assert "measured tokens in 500 (200 written to and 300 read from the prompt cache) out 50" in output
+
+
+def test_the_eval_with_an_unpriced_model_stops_before_the_first_question(
+    looping_agent, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "chat_model", "some-unlisted-model")
+    monkeypatch.setattr(eval_questions, "build_agent", lambda: pytest.fail("the agent was built"))
+    question = eval_questions.EvalQuestion(prompt="loop", checks=[])
+    with pytest.raises(KeyError, match="no price for model 'some-unlisted-model'"):
+        eval_questions.run_eval([question])
