@@ -111,6 +111,29 @@ The model names and prices live in `src/config.py`.
 
 **Trade-off.** The ratio is written twice, once in Python and once in SQL. That test keeps the two in step.
 
+## Which reports `make fetch` downloads
+
+**Decision.** `make fetch` looks for reports for active and withdrawn projects in PJM's AG1 queue window or an earlier one (`pdf_last_window` in `src/config.py`). It takes the most recent applications first, with ties broken by queue ID. It moves past any project that has no report at either of the two addresses it tries, and stops once it has 25 reports (`MAX_PDFS`) or has tried 50 projects (two for each report it wants, `pdf_candidates_per_report`). `python -m src.fetch_pdfs --ids` fetches named projects' reports instead.
+
+**Why.**
+- **The later windows' reports aren't at these addresses.** None of the 21 projects I tried from the AG2, AH1 and AH2 windows has a report at either one.
+- **A queue ID names its window, and a date doesn't.** Berkeley Lab dates 10 AG1 projects 1 or 2 October 2020, after the window's other applications. Three of them have reports: AG1-462, AG1-470 and AG1-483.
+- **Some projects have no report,** such as AG1-392A, AG1-392B and AG1-392C, the most recent of all. Moving past them keeps the sample at 25.
+- **The limit on attempts.** 4,356 projects qualify. If PJM's site is down, every attempt fails, and without a limit the fetch would work through all of them.
+
+**Alternatives.**
+- **A cutoff by request date,** such as before 1 October 2020. It leaves out the AG1 projects that Berkeley Lab dates in October.
+- **Trying exactly 25 projects.** Each one without a report would leave the sample a report short.
+- **A hand-picked list.** It could give a more varied sample (see [future work](future_work.md)), but someone would have to choose it and keep it in step with the data.
+
+**Evidence.**
+- On 30 November 2026, `make fetch` tried 28 projects. AG1-392A, AG1-392B and AG1-392C had no report, and it took the next 25.
+- Tests check that the selection keeps to the windows up to AG1 whatever the dates, and reads both forms of queue ID, such as AG1-462 and T179. They also check that the fetch moves past projects without a report until it has enough, stops at its limit of attempts, and fetches named projects while reporting any queue ID the panel doesn't hold.
+
+**Trade-offs.**
+- The sample is still narrow: 22 of the 25 applied on the same day, and 12 are 5 MW or smaller.
+- If PJM publishes later windows' reports at these addresses, `pdf_last_window` has to be moved on by hand.
+
 ## The chat page
 
 **Decision.** Alongside the terminal chat, the agent has a chat page in the browser, started with `make app`.

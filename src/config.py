@@ -141,9 +141,12 @@ class Settings(BaseSettings):
     )
     pdf_fetch_delay_seconds: float = 1.0
 
-    # pjm's AG2 queue window opened on this date. none of the AG2 or later projects checked has a
-    # study PDF at the fetch urls, so the fetch selection only considers earlier ones.
-    pdf_study_cutoff: date = date(2020, 10, 1)
+    # none of the AG2 or later projects checked has a study PDF at the fetch urls, so the fetch
+    # selection only considers projects in this queue window or an earlier one.
+    pdf_last_window: str = "AG1"
+    # the fetch tries up to this many projects per report it needs, so projects without a report
+    # don't shrink the sample, while a network failure can't send it through the whole queue.
+    pdf_candidates_per_report: int = 2
 
     # chunking for the PDF ingester.
     chunk_size: int = 1000

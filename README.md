@@ -50,7 +50,7 @@ These figures come from runs on 30 November 2026 at the default settings.
 
 **The panel.** It holds 7,666 PJM projects from Berkeley Lab's Queued Up: 2026 Edition, which covers queues to the end of 2025. Of these, 5,226 have withdrawn, 1,192 are operating, 1,134 are active and 114 are suspended. By fuel, 3,661 are solar, 1,096 gas, 943 storage, 730 wind, 516 solar with storage, 89 hydro and 631 other. "Other" covers coal, nuclear, oil and diesel, hybrids other than solar with storage, and projects Berkeley Lab itself lists as other.
 
-**The study reports.** PJM groups applications into queue windows, with names such as AC2, AF1 and AG1. `make fetch` only looks for reports for projects that applied before 1 October 2020, when the AG2 window opened. I tried 21 projects from the AG2, AH1 and AH2 windows, and none has a report at either address `make fetch` uses. By default it takes the 25 active or withdrawn projects that applied most recently before that date. All 25 applied on 30 September 2020. So did 192 other active or withdrawn projects, which it leaves out because it takes the first 25 by queue ID. Of the 25, 14 are 5 MW or smaller. Their reports are 13 feasibility studies, PJM's first, rough estimate of what a connection needs; 6 system impact studies, the more detailed study that follows; and 6 that combine the two.
+**The study reports.** PJM groups applications into queue windows, with names such as AC2, AF1 and AG1. `make fetch` only looks for reports for projects in the AG1 window or an earlier one. I tried 21 projects from the later AG2, AH1 and AH2 windows, and none has a report at either address `make fetch` uses. By default it works back from the active or withdrawn projects that applied most recently, skips any without a report, and stops once it has 25 ([why](docs/decisions.md#which-reports-make-fetch-downloads)). Of these 25, 22 applied on 30 September 2020 and 3 on 1 October, and 12 are 5 MW or smaller. On 30 September, 195 other active or withdrawn projects applied too. It leaves them out because it takes projects that applied on the same day in order of queue ID. The 25 reports are 12 feasibility studies, PJM's first, rough estimate of what a connection needs; 7 system impact studies, the more detailed study that follows; and 6 that combine the two.
 
 **Costs.** The panel has no extracted costs yet, because embedding the reports and extracting their costs are paid steps I haven't run (see [Limitations](#limitations)). To show the calculation, here is one report read by hand. AC2-093 was a 675 MW solar project in North Carolina, now withdrawn. Its system impact study, from May 2018, estimates $280,825,093 of costs. Of that, $2,300,000 is for attachment facilities, the equipment where the plant meets the grid, and the other $278,525,093 is for network upgrades. Divided by its 675 MW, that is about $413 of network upgrades per kW.
 
@@ -71,7 +71,7 @@ make check                # shows what is set up so far, with no API call
 make data
 make panel
 make fetch
-make embed DRY_RUN=false      # an estimated $0.03 for the 25 default reports
+make embed DRY_RUN=false      # an estimated $0.04 for the 25 default reports
 make extract DRY_RUN=false
 ```
 
@@ -85,12 +85,14 @@ DRY_RUN=false python -m src.cli chat
 
 `make app` opens a chat page at http://127.0.0.1:8000. It listens only on your computer, and each browser tab keeps its own conversation. Press Ctrl+C in the terminal to stop it. It stops once any answer in progress has finished.
 
-**Adding a report.** To add another project's report, save it as `data/raw/pdfs/<queue ID>.pdf`, with the queue ID written exactly as in the panel, and run `make embed` again. It skips reports it has already embedded. For example, for AF1-236:
+**Adding a report.** To add other projects' reports, name them with `--ids`, then run `make embed` again. It skips reports it has already embedded. For example, for AF1-236:
 
 ```
-curl -fo data/raw/pdfs/AF1-236.pdf https://www.pjm.com/pjmfiles/pub/planning/project-queues/impact_studies/af1236_imp.pdf
+python -m src.fetch_pdfs --ids AF1-236
 make embed DRY_RUN=false
 ```
+
+You can also save a report yourself, as `data/raw/pdfs/<queue ID>.pdf`, with the queue ID written exactly as in the panel.
 
 **PJM's live queue.** To build the panel from PJM's live queue instead of Berkeley Lab's data, put a free PJM Data Miner API key in `PJM_API_KEY` in `.env`, then run `python -m src.ingest_queue --source gridstatus`. I haven't tested this route.
 
@@ -98,7 +100,7 @@ make embed DRY_RUN=false
 
 Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed` and `make extract` say how much they would send and estimate its cost, and the agent gives a fixed reply. OpenAI charges by the token, a chunk of text a few characters long. The prices this project uses are in `src/config.py`.
 
-- **Embedding the 25 default reports** is estimated at $0.0272: 1,357,677 tokens at $0.02 per million. The dry run, which reads all 25 PDFs, took 11 minutes on my laptop.
+- **Embedding the 25 default reports** is estimated at $0.0396: 1,980,104 tokens at $0.02 per million. The dry run, which reads all 25 PDFs, took about 20 minutes on my laptop.
 - **Extraction and questions.** I haven't measured these yet. Extraction sends the model up to seven passages per report, never a whole PDF.
 - **Limits.** `make embed` and `make extract` handle at most 25 reports per run (`MAX_PDFS`) and skip any they have already done. The agent stops after 10 steps, at most five calls to the model, on any one question.
 
@@ -112,7 +114,7 @@ Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed
 
 - **Study costs are preliminary estimates, not final bills.** They are the grid operator's estimates at the time of the study, and a later study can change them.
 - **PJM only.** The panel holds PJM's projects, and the reports are PJM's.
-- **`make fetch` only looks for reports of projects that applied before October 2020, and the default sample is narrow.** See [What the data holds now](#what-the-data-holds-now).
+- **`make fetch` only looks for reports of projects in the AG1 window or an earlier one, and the default sample is narrow.** See [What the data holds now](#what-the-data-holds-now).
 - **The paid steps haven't run yet.** Embedding the reports, extracting their costs, asking the agent questions and the evaluation all call OpenAI's paid models, and I haven't run any of them. The agent and the extraction use `gpt-6-luna` ([why](docs/decisions.md#the-models-gpt-6-luna-with-reasoning-off)), and no request has gone to it yet. So I haven't confirmed that OpenAI accepts the settings the code sends, or that the costs the code reports match OpenAI's bill. Nor have I measured how accurately the model extracts costs, how well the agent answers, or what either costs. The offline tests use a stand-in for OpenAI, so they check what the code sends, not what OpenAI does with it.
 - **The model can misread a report.** It can miss or misread a figure, and its output can vary between runs, so check any cost that matters against its report.
 - **My cost per kW is defined differently from Berkeley Lab's.** Berkeley Lab counts every cost except attachment facilities as network cost, divides by the plant's nameplate capacity (its rated maximum output) and converts to 2022 dollars. I use the report's own network upgrade total, or if it gives none, its total minus the cost of the physical connection. Either can leave out connection work that Berkeley Lab counts. I divide by the megawatts the study assessed, or by the panel's capacity if it gives none, and don't adjust for inflation.

@@ -1,9 +1,11 @@
 """Download PJM study report PDFs, keyed to the queue panel.
 
-Reads a small, capped set of queue ids from the panel, builds the two
-candidate PJM study urls for each, and saves whichever one exists to
-data/raw/pdfs/{queue_id}.pdf. Some projects have no study at either url. That is
-normal, so a missing pdf is a quiet skip, not an error.
+Picks active and withdrawn projects from the panel, most recent first, from the
+queue windows that have study reports. For each it builds the two candidate PJM
+study urls and saves whichever one exists to data/raw/pdfs/{queue_id}.pdf, until
+max_pdfs of them are on disk or it has tried pdf_candidates_per_report projects for
+each report it wants. Some projects have no study at either url. That is normal, so
+the fetch moves on to the next project. --ids fetches named projects instead.
 
 Panel ids are stored uppercase and hyphenated, for example AC2-115, but the PJM
 urls use a lowercase, unpunctuated form, ac2115. normalize_pdf_id bridges the two,
@@ -44,16 +46,20 @@ REQUEST_TIMEOUT_SECONDS = 60.0
 MAX_FETCH_ATTEMPTS = 3
 RETRY_WAIT_SECONDS = 2
 
-# the selection takes the most recent projects before the cutoff, ties broken by queue_id so the
-# same sample comes back each run.
+# the selection takes the most recent projects first, ties broken by queue_id so the same sample
+# comes back each run.
 CANDIDATE_IDS_SQL = (
     "SELECT queue_id FROM projects "
     "WHERE status IN ('active', 'withdrawn') "
     "AND request_date IS NOT NULL "
-    "AND request_date < DATE '{cutoff}' "
-    "ORDER BY request_date DESC, queue_id "
-    "LIMIT {limit}"
+    "ORDER BY request_date DESC, queue_id"
 )
+
+# newer queue ids name their window before the hyphen, AG1-462 is in AG1. older ones have no
+# hyphen and start with the window's letters, T179 is in T. an id that fits neither, such as
+# C01-1013, which applied in 2025, has no known window.
+NEWER_WINDOW = re.compile(r"([A-Z]+\d)-")
+OLDER_WINDOW = re.compile(r"([A-Z]+)\d[^-]*")
 
 
 def normalize_pdf_id(queue_id: str) -> str:
@@ -67,10 +73,27 @@ def build_study_urls(queue_id: str) -> tuple[str, str]:
     return IMPACT_STUDY_URL.format(pdf_id=pdf_id), FEASIBILITY_STUDY_URL.format(pdf_id=pdf_id)
 
 
+def queue_window(queue_id: str) -> str | None:
+    """Return the PJM queue window a queue id belongs to, AG1 for AG1-462, T for T179."""
+    match = NEWER_WINDOW.match(queue_id) or OLDER_WINDOW.fullmatch(queue_id)
+    return match.group(1) if match else None
+
+
+def window_order(window: str) -> tuple[int, str, int]:
+    """Sort key that puts PJM's windows in sequence: A to Z, then AA1, AA2, AB1 and so on."""
+    letters = window.rstrip("0123456789")
+    return len(letters), letters, int(window[len(letters):] or 0)
+
+
 def select_candidate_queue_ids(limit: int) -> list[str]:
-    """Return up to limit study era queue ids, most recent active and withdrawn projects first."""
-    sql = CANDIDATE_IDS_SQL.format(cutoff=settings.pdf_study_cutoff.isoformat(), limit=int(limit))
-    return [row["queue_id"] for row in query_projects(sql)]
+    """Return up to limit active and withdrawn projects from the windows with reports, newest first."""
+    last = window_order(settings.pdf_last_window)
+    eligible = [
+        row["queue_id"]
+        for row in query_projects(CANDIDATE_IDS_SQL)
+        if (window := queue_window(row["queue_id"])) and window_order(window) <= last
+    ]
+    return eligible[:limit]
 
 
 @retry(
@@ -89,11 +112,17 @@ def _get_pdf_bytes(client: httpx.Client, url: str) -> bytes | None:
     return response.content
 
 
-def fetch_study_pdf(queue_id: str, client: httpx.Client) -> bool:
-    """Ensure the study pdf for one queue id sits on disk. Returns whether one is present."""
+DOWNLOADED = "downloaded"
+ALREADY_DOWNLOADED = "already downloaded"
+NO_REPORT = "no report found"
+NOT_IN_PANEL = "not in the panel, check the queue ID"
+
+
+def fetch_study_pdf(queue_id: str, client: httpx.Client) -> str:
+    """Make sure the study pdf for one queue id sits on disk, and say how it got there, if it did."""
     destination = settings.pdf_raw_dir / f"{queue_id}.pdf"
     if destination.exists():
-        return True
+        return ALREADY_DOWNLOADED
     for url in build_study_urls(queue_id):
         try:
             content = _get_pdf_bytes(client, url)
@@ -103,23 +132,39 @@ def fetch_study_pdf(queue_id: str, client: httpx.Client) -> bool:
         time.sleep(settings.pdf_fetch_delay_seconds)
         if content is not None:
             destination.write_bytes(content)
-            return True
-    return False
+            return DOWNLOADED
+    return NO_REPORT
 
 
-def fetch_all(max_pdfs: int) -> dict[str, int]:
-    """Fetch up to max_pdfs studies for the most recent active and withdrawn projects."""
+def _fetch(queue_ids: list[str], wanted: int | None = None) -> dict[str, int]:
+    """Try each queue id in turn, stopping once wanted reports are on disk, and count the outcomes."""
     settings.pdf_raw_dir.mkdir(parents=True, exist_ok=True)
-    queue_ids = select_candidate_queue_ids(max_pdfs)
-    fetched = 0
+    counts = {DOWNLOADED: 0, ALREADY_DOWNLOADED: 0, NO_REPORT: 0}
     headers = {"User-Agent": settings.pdf_user_agent}
     with httpx.Client(headers=headers, timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=False) as client:
         for queue_id in queue_ids:
-            found = fetch_study_pdf(queue_id, client)
-            print(f"{queue_id}: {'fetched' if found else 'skipped'}")
-            if found:
-                fetched += 1
-    return {"tried": len(queue_ids), "fetched": fetched, "skipped": len(queue_ids) - fetched}
+            if wanted is not None and counts[DOWNLOADED] + counts[ALREADY_DOWNLOADED] >= wanted:
+                break
+            outcome = fetch_study_pdf(queue_id, client)
+            print(f"{queue_id}: {outcome}")
+            counts[outcome] += 1
+    return counts
+
+
+def fetch_all(max_pdfs: int) -> dict[str, int]:
+    """Get max_pdfs reports on disk, from the most recent active and withdrawn projects with one."""
+    candidates = select_candidate_queue_ids(max_pdfs * settings.pdf_candidates_per_report)
+    return _fetch(candidates, wanted=max_pdfs)
+
+
+def fetch_named(queue_ids: list[str]) -> dict[str, int]:
+    """Fetch the reports of the named projects, skipping any id the panel doesn't hold."""
+    known = {row["queue_id"] for row in query_projects("SELECT queue_id FROM projects")}
+    for queue_id in queue_ids:
+        if queue_id not in known:
+            print(f"{queue_id}: {NOT_IN_PANEL}")
+    counts = _fetch([queue_id for queue_id in queue_ids if queue_id in known])
+    return {**counts, NOT_IN_PANEL: sum(queue_id not in known for queue_id in queue_ids)}
 
 
 def is_readable_pdf(path: Path) -> bool:
@@ -155,13 +200,19 @@ def main() -> None:
         action="store_true",
         help="skip the network and verify the pdfs already on disk instead",
     )
+    parser.add_argument(
+        "--ids",
+        nargs="+",
+        metavar="QUEUE_ID",
+        help="fetch these projects' reports, with each queue ID written as in the panel",
+    )
     args = parser.parse_args()
     if args.offline:
         summary = verify_local_pdfs()
         print(f"checked {summary['checked']}, readable {summary['readable']}")
         return
-    summary = fetch_all(settings.max_pdfs)
-    print(f"tried {summary['tried']}, fetched {summary['fetched']}, skipped {summary['skipped']}")
+    counts = fetch_named(args.ids) if args.ids else fetch_all(settings.max_pdfs)
+    print(f"tried {sum(counts.values())}: " + ", ".join(f"{n} {outcome}" for outcome, n in counts.items()))
 
 
 if __name__ == "__main__":
