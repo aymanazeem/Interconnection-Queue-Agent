@@ -113,13 +113,13 @@ The model names and prices live in `src/config.py`.
 
 ## Which reports `make fetch` downloads
 
-**Decision.** `make fetch` looks for reports for active and withdrawn projects in PJM's AG1 queue window or an earlier one (`pdf_last_window` in `src/config.py`). It takes the most recent applications first, with ties broken by queue ID. It moves past any project that has no report at either of the two addresses it tries, and stops once it has 25 reports (`MAX_PDFS`) or has tried 50 projects (two for each report it wants, `pdf_candidates_per_report`). `python -m src.fetch_pdfs --ids` fetches named projects' reports instead.
+**Decision.** `make fetch` looks for reports for active and withdrawn projects in PJM's AG1 queue window or an earlier one (`pdf_last_window` in `src/config.py`). It takes the most recent applications first, with ties broken by queue ID. It moves past any project that has no report at either of the two addresses it tries, and stops once it has 25 reports (`MAX_PDFS`) or has tried 50 projects (two for each report it wants, `pdf_candidates_per_report`). It stops at once if PJM's site can't be reached or answers with a server error. `python -m src.fetch_pdfs --ids` fetches named projects' reports instead.
 
 **Why.**
 - **The later windows' reports aren't at these addresses.** None of the 21 projects I tried from the AG2, AH1 and AH2 windows has a report at either one.
-- **A queue ID names its window, and a date doesn't.** Berkeley Lab dates 10 AG1 projects 1 or 2 October 2020, after the window's other applications. Three of them have reports: AG1-462, AG1-470 and AG1-483.
-- **Some projects have no report,** such as AG1-392A, AG1-392B and AG1-392C, the most recent of all. Moving past them keeps the sample at 25.
-- **The limit on attempts.** 4,356 projects qualify. If PJM's site is down, every attempt fails, and without a limit the fetch would work through all of them.
+- **A queue ID names its window, and a date doesn't.** Berkeley Lab dates 10 AG1 projects 1 or 2 October 2020, after the window's other applications. Six of them are active or withdrawn, and three of those have reports: AG1-462, AG1-470 and AG1-483.
+- **Some projects have no report,** such as AG1-392A, AG1-392B and AG1-392C, which come first. Moving past them keeps the sample at 25.
+- **Limits on the search.** 4,356 projects qualify. If PJM's site is down, every request fails. If each one waited out its 60-second timeout, with two retries, trying 50 projects would take about 5 hours, so the fetch stops at the first failure. If PJM moved its reports, every project would seem to have none, so the fetch also stops after 50 projects.
 
 **Alternatives.**
 - **A cutoff by request date,** such as before 1 October 2020. It leaves out the AG1 projects that Berkeley Lab dates in October.
@@ -128,7 +128,12 @@ The model names and prices live in `src/config.py`.
 
 **Evidence.**
 - On 30 November 2026, `make fetch` tried 28 projects. AG1-392A, AG1-392B and AG1-392C had no report, and it took the next 25.
-- Tests check that the selection keeps to the windows up to AG1 whatever the dates, and reads both forms of queue ID, such as AG1-462 and T179. They also check that the fetch moves past projects without a report until it has enough, stops at its limit of attempts, and fetches named projects while reporting any queue ID the panel doesn't hold.
+- Tests check that the selection keeps to the windows up to AG1 whatever the dates, and reads both forms of queue ID, such as AG1-462 and T179, including those that end in a letter.
+- Against a stand-in for PJM's site, tests check that the fetch:
+  - moves past projects without a report until it has enough, counting reports already on disk;
+  - treats a web page sent in place of a PDF as no report;
+  - stops at the first failure to reach the site, and at its limit of attempts;
+  - fetches named projects once each, and reports any queue ID the panel doesn't hold.
 
 **Trade-offs.**
 - The sample is still narrow: 22 of the 25 applied on the same day, and 12 are 5 MW or smaller.

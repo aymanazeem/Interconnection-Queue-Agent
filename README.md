@@ -50,7 +50,7 @@ These figures come from runs on 30 November 2026 at the default settings.
 
 **The panel.** It holds 7,666 PJM projects from Berkeley Lab's Queued Up: 2026 Edition, which covers queues to the end of 2025. Of these, 5,226 have withdrawn, 1,192 are operating, 1,134 are active and 114 are suspended. By fuel, 3,661 are solar, 1,096 gas, 943 storage, 730 wind, 516 solar with storage, 89 hydro and 631 other. "Other" covers coal, nuclear, oil and diesel, hybrids other than solar with storage, and projects Berkeley Lab itself lists as other.
 
-**The study reports.** PJM groups applications into queue windows, with names such as AC2, AF1 and AG1. `make fetch` only looks for reports for projects in the AG1 window or an earlier one. I tried 21 projects from the later AG2, AH1 and AH2 windows, and none has a report at either address `make fetch` uses. By default it works back from the active or withdrawn projects that applied most recently, skips any without a report, and stops once it has 25 ([why](docs/decisions.md#which-reports-make-fetch-downloads)). Of these 25, 22 applied on 30 September 2020 and 3 on 1 October, and 12 are 5 MW or smaller. On 30 September, 195 other active or withdrawn projects applied too. It leaves them out because it takes projects that applied on the same day in order of queue ID. The 25 reports are 12 feasibility studies, PJM's first, rough estimate of what a connection needs; 7 system impact studies, the more detailed study that follows; and 6 that combine the two.
+**The study reports.** PJM groups applications into queue windows, with names such as AC2, AF1 and AG1. `make fetch` only looks for reports for projects in the AG1 window or an earlier one. I tried 21 projects from the later AG2, AH1 and AH2 windows, and none has a report at either address `make fetch` uses. By default it works back from the active or withdrawn projects that applied most recently, skips any without a report, and stops once it has 25 ([why](docs/decisions.md#which-reports-make-fetch-downloads)). Berkeley Lab dates 22 of these 25 applications 30 September 2020 and the other 3 1 October, and 12 of the projects are 5 MW or smaller. On 30 September, 195 other active or withdrawn projects applied too. It leaves them out because it takes projects that applied on the same day in order of queue ID. The 25 reports are 12 feasibility studies, PJM's first, rough estimate of what a connection needs; 7 system impact studies, the more detailed study that follows; and 6 that combine the two.
 
 **Costs.** The panel has no extracted costs yet, because embedding the reports and extracting their costs are paid steps I haven't run (see [Limitations](#limitations)). To show the calculation, here is one report read by hand. AC2-093 was a 675 MW solar project in North Carolina, now withdrawn. Its system impact study, from May 2018, estimates $280,825,093 of costs. Of that, $2,300,000 is for attachment facilities, the equipment where the plant meets the grid, and the other $278,525,093 is for network upgrades. Divided by its 675 MW, that is about $413 of network upgrades per kW.
 
@@ -85,11 +85,12 @@ DRY_RUN=false python -m src.cli chat
 
 `make app` opens a chat page at http://127.0.0.1:8000. It listens only on your computer, and each browser tab keeps its own conversation. Press Ctrl+C in the terminal to stop it. It stops once any answer in progress has finished.
 
-**Adding a report.** To add other projects' reports, name them with `--ids`, then run `make embed` again. It skips reports it has already embedded. For example, for AF1-236:
+**Adding a report.** To add other projects' reports, download them with `python -m src.fetch_pdfs --ids`, giving each queue ID exactly as in the panel. Then run `make embed` again, and `make extract` to read their costs. Both skip reports they have already done. For example, for AF1-236:
 
 ```
 python -m src.fetch_pdfs --ids AF1-236
 make embed DRY_RUN=false
+make extract DRY_RUN=false
 ```
 
 You can also save a report yourself, as `data/raw/pdfs/<queue ID>.pdf`, with the queue ID written exactly as in the panel.

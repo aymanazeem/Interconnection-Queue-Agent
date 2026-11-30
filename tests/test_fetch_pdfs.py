@@ -1,4 +1,6 @@
 import shutil
+import sys
+import time
 from unittest.mock import MagicMock
 
 import httpx
@@ -9,12 +11,15 @@ from src.config import REPO_ROOT, settings
 from src.fetch_pdfs import (
     ALREADY_DOWNLOADED,
     DOWNLOADED,
+    MAX_FETCH_ATTEMPTS,
     NO_REPORT,
     NOT_IN_PANEL,
+    PJM_UNAVAILABLE,
     build_study_urls,
     fetch_all,
     fetch_named,
     fetch_study_pdf,
+    main,
     normalize_pdf_id,
     queue_window,
     select_candidate_queue_ids,
@@ -76,6 +81,9 @@ def test_queue_window_reads_newer_and_older_ids() -> None:
     assert queue_window("U1-001") == "U1"
     assert queue_window("T179") == "T"
     assert queue_window("N05_O24") == "N"
+    # some ids end in a letter.
+    assert queue_window("AG1-392A") == "AG1"
+    assert queue_window("B09b") == "B"
     # a hyphenated id that doesn't fit the newer pattern isn't read as an older one.
     assert queue_window("C01-1013") is None
 
@@ -124,6 +132,18 @@ def test_selection_keeps_to_the_windows_with_reports_whatever_the_dates(
     assert select_candidate_queue_ids(10) == ["AG1-462", "AG1-010", "AF2-020", "T179"]
 
 
+def test_the_last_window_setting_is_read_in_any_case(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "pdf_last_window", "ag1")
+    _build_panel(
+        [
+            _study_era_row("AG2-001", "2020-10-01", "active"),
+            _study_era_row("AG1-010", "2020-09-30", "active"),
+        ]
+    )
+    assert select_candidate_queue_ids(10) == ["AG1-010"]
+
+
 def test_selection_respects_the_cap(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     _build_panel(
@@ -167,7 +187,106 @@ def test_the_fetch_tries_a_limited_number_of_projects(six_candidates, monkeypatc
 
 
 def test_named_projects_are_fetched_and_unknown_ids_reported(six_candidates, capsys) -> None:
-    counts = fetch_named(["AG1-004", "AG1-999", "AG1-001"])
+    counts = fetch_named(["AG1-004", "AG1-999", "AG1-001", "AG1-004"])
     assert six_candidates == ["AG1-004", "AG1-001"]
     assert counts == {DOWNLOADED: 1, ALREADY_DOWNLOADED: 0, NO_REPORT: 1, NOT_IN_PANEL: 1}
     assert f"AG1-999: {NOT_IN_PANEL}" in capsys.readouterr().out
+
+
+PDF_BYTES = b"%PDF-1.4 a stand-in report"
+
+
+class StandInPJM:
+    """Answers the fetch's requests in place of PJM's site: a page for each url set, 404 otherwise."""
+
+    def __init__(self) -> None:
+        self.pages: dict[str, tuple[int, bytes]] = {}
+        self.requested: list[str] = []
+        self.down = False
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        self.requested.append(str(request.url))
+        if self.down:
+            raise httpx.ConnectError("connection refused", request=request)
+        status, body = self.pages.get(str(request.url), (404, b"not found"))
+        return httpx.Response(status, content=body)
+
+
+@pytest.fixture
+def pjm(sandbox, monkeypatch) -> StandInPJM:
+    stand_in = StandInPJM()
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(stand_in.answer), **kwargs),
+    )
+    monkeypatch.setattr(settings, "pdf_fetch_delay_seconds", 0)
+    # the retries wait with time.sleep.
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    return stand_in
+
+
+@pytest.fixture
+def six_projects(sandbox) -> list[str]:
+    ids = [f"AG1-{n:03d}" for n in range(1, 7)]
+    _build_panel([_study_era_row(queue_id, "2020-09-30", "active") for queue_id in ids])
+    return ids
+
+
+def test_a_report_at_the_second_address_is_downloaded(pjm, sandbox) -> None:
+    impact_url, feasibility_url = build_study_urls("AG1-001")
+    pjm.pages[feasibility_url] = (200, PDF_BYTES)
+    assert fetch_study_pdf("AG1-001", httpx.Client()) == DOWNLOADED
+    assert (sandbox / "AG1-001.pdf").read_bytes() == PDF_BYTES
+    assert pjm.requested == [impact_url, feasibility_url]
+
+
+def test_a_missing_report_or_a_web_page_in_its_place_is_no_report(pjm, sandbox) -> None:
+    impact_url, _ = build_study_urls("AG1-002")
+    pjm.pages[impact_url] = (200, b"<html>no such report</html>")
+    assert fetch_study_pdf("AG1-001", httpx.Client()) == NO_REPORT
+    assert fetch_study_pdf("AG1-002", httpx.Client()) == NO_REPORT
+    assert list(sandbox.glob("*.pdf")) == []
+
+
+def test_reports_already_on_disk_count_towards_the_sample(pjm, six_projects, sandbox) -> None:
+    for queue_id in six_projects[:3]:
+        (sandbox / f"{queue_id}.pdf").write_bytes(PDF_BYTES)
+    assert fetch_all(3) == {DOWNLOADED: 0, ALREADY_DOWNLOADED: 3, NO_REPORT: 0}
+    assert pjm.requested == []
+
+
+def test_the_fetch_stops_when_pjms_site_cant_be_reached(pjm, six_projects, capsys) -> None:
+    pjm.down = True
+    counts = fetch_all(3)
+    assert counts == {DOWNLOADED: 0, ALREADY_DOWNLOADED: 0, NO_REPORT: 0, PJM_UNAVAILABLE: 1}
+    # the first address, with its retries, and nothing after it.
+    assert len(pjm.requested) == MAX_FETCH_ATTEMPTS
+    assert "stopped early" in capsys.readouterr().out
+
+
+def test_a_server_error_stops_the_fetch_rather_than_counting_as_no_report(pjm, six_projects) -> None:
+    impact_url, _ = build_study_urls(six_projects[0])
+    pjm.pages[impact_url] = (503, b"service unavailable")
+    assert fetch_all(3)[PJM_UNAVAILABLE] == 1
+    assert pjm.requested == [impact_url]
+
+
+def test_named_projects_from_the_command_line_are_fetched_once_each(
+    pjm, six_projects, monkeypatch, capsys
+) -> None:
+    impact_url, _ = build_study_urls("AG1-004")
+    pjm.pages[impact_url] = (200, PDF_BYTES)
+    monkeypatch.setattr(sys, "argv", ["fetch_pdfs", "--ids", "AG1-004", "AG1-004", "XYZ-1"])
+    main()
+    assert capsys.readouterr().out.endswith(
+        "tried 1: 1 downloaded, 0 already downloaded, 0 no report found. "
+        "1 not in the panel, so not tried\n"
+    )
+
+
+def test_offline_and_named_projects_cannot_be_combined(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["fetch_pdfs", "--offline", "--ids", "AG1-004"])
+    with pytest.raises(SystemExit):
+        main()

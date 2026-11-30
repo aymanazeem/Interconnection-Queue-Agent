@@ -5,7 +5,9 @@ queue windows that have study reports. For each it builds the two candidate PJM
 study urls and saves whichever one exists to data/raw/pdfs/{queue_id}.pdf, until
 max_pdfs of them are on disk or it has tried pdf_candidates_per_report projects for
 each report it wants. Some projects have no study at either url. That is normal, so
-the fetch moves on to the next project. --ids fetches named projects instead.
+the fetch moves on to the next project. If PJM's site can't be reached, or answers
+with a server error, it stops.
+--ids fetches named projects instead.
 
 Panel ids are stored uppercase and hyphenated, for example AC2-115, but the PJM
 urls use a lowercase, unpunctuated form, ac2115. normalize_pdf_id bridges the two,
@@ -87,7 +89,7 @@ def window_order(window: str) -> tuple[int, str, int]:
 
 def select_candidate_queue_ids(limit: int) -> list[str]:
     """Return up to limit active and withdrawn projects from the windows with reports, newest first."""
-    last = window_order(settings.pdf_last_window)
+    last = window_order(settings.pdf_last_window.upper())
     eligible = [
         row["queue_id"]
         for row in query_projects(CANDIDATE_IDS_SQL)
@@ -105,6 +107,9 @@ def select_candidate_queue_ids(limit: int) -> list[str]:
 def _get_pdf_bytes(client: httpx.Client, url: str) -> bytes | None:
     """Fetch one url and return its bytes only when the response is actually a pdf."""
     response = client.get(url)
+    # a server error says nothing about whether the report exists, so it isn't a miss.
+    if response.status_code >= 500:
+        response.raise_for_status()
     if response.status_code != 200:
         return None
     if not response.content.startswith(PDF_MAGIC):
@@ -115,7 +120,8 @@ def _get_pdf_bytes(client: httpx.Client, url: str) -> bytes | None:
 DOWNLOADED = "downloaded"
 ALREADY_DOWNLOADED = "already downloaded"
 NO_REPORT = "no report found"
-NOT_IN_PANEL = "not in the panel, check the queue ID"
+PJM_UNAVAILABLE = "couldn't get an answer from PJM's site"
+NOT_IN_PANEL = "not in the panel"
 
 
 def fetch_study_pdf(queue_id: str, client: httpx.Client) -> str:
@@ -127,8 +133,7 @@ def fetch_study_pdf(queue_id: str, client: httpx.Client) -> str:
         try:
             content = _get_pdf_bytes(client, url)
         except httpx.HTTPError:
-            # the environment may block outbound requests entirely, treat that like a miss.
-            content = None
+            return PJM_UNAVAILABLE
         time.sleep(settings.pdf_fetch_delay_seconds)
         if content is not None:
             destination.write_bytes(content)
@@ -147,7 +152,11 @@ def _fetch(queue_ids: list[str], wanted: int | None = None) -> dict[str, int]:
                 break
             outcome = fetch_study_pdf(queue_id, client)
             print(f"{queue_id}: {outcome}")
-            counts[outcome] += 1
+            counts[outcome] = counts.get(outcome, 0) + 1
+            # every later request would fail too, each after its own timeout, so stop here.
+            if outcome == PJM_UNAVAILABLE:
+                print("stopped early. try again later, it skips the reports already downloaded.")
+                break
     return counts
 
 
@@ -158,13 +167,24 @@ def fetch_all(max_pdfs: int) -> dict[str, int]:
 
 
 def fetch_named(queue_ids: list[str]) -> dict[str, int]:
-    """Fetch the reports of the named projects, skipping any id the panel doesn't hold."""
+    """Fetch the reports of the named projects, once each, skipping any id the panel doesn't hold."""
     known = {row["queue_id"] for row in query_projects("SELECT queue_id FROM projects")}
-    for queue_id in queue_ids:
-        if queue_id not in known:
-            print(f"{queue_id}: {NOT_IN_PANEL}")
+    queue_ids = list(dict.fromkeys(queue_ids))
+    unknown = [queue_id for queue_id in queue_ids if queue_id not in known]
+    for queue_id in unknown:
+        print(f"{queue_id}: {NOT_IN_PANEL}, check how the panel writes it")
     counts = _fetch([queue_id for queue_id in queue_ids if queue_id in known])
-    return {**counts, NOT_IN_PANEL: sum(queue_id not in known for queue_id in queue_ids)}
+    return {**counts, NOT_IN_PANEL: len(unknown)}
+
+
+def summarise(counts: dict[str, int]) -> str:
+    """One line on the fetch, for example tried 3: 2 downloaded, 0 already downloaded, ..."""
+    tried = {outcome: n for outcome, n in counts.items() if outcome != NOT_IN_PANEL}
+    outcomes = ", ".join(f"{n} {outcome}" for outcome, n in tried.items())
+    line = f"tried {sum(tried.values())}: {outcomes}"
+    if counts.get(NOT_IN_PANEL):
+        line += f". {counts[NOT_IN_PANEL]} not in the panel, so not tried"
+    return line
 
 
 def is_readable_pdf(path: Path) -> bool:
@@ -195,12 +215,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Download PJM study report PDFs for the queue panel."
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--offline",
         action="store_true",
         help="skip the network and verify the pdfs already on disk instead",
     )
-    parser.add_argument(
+    mode.add_argument(
         "--ids",
         nargs="+",
         metavar="QUEUE_ID",
@@ -211,8 +232,7 @@ def main() -> None:
         summary = verify_local_pdfs()
         print(f"checked {summary['checked']}, readable {summary['readable']}")
         return
-    counts = fetch_named(args.ids) if args.ids else fetch_all(settings.max_pdfs)
-    print(f"tried {sum(counts.values())}: " + ", ".join(f"{n} {outcome}" for outcome, n in counts.items()))
+    print(summarise(fetch_named(args.ids) if args.ids else fetch_all(settings.max_pdfs)))
 
 
 if __name__ == "__main__":
