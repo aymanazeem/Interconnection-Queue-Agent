@@ -18,7 +18,7 @@ Changes I plan or propose, starting with the most urgent.
 - **Check which megawatts the extraction copies.** AC2-093's report gives 675 MW of output, of which PJM counts 429.4 MW as capacity. Its cost per kW depends on which one the model takes.
 - **Count queue age to a fixed date,** such as the end of the data, or the date a project withdrew or started operating.
 - **Give coal, nuclear, oil and diesel fuel types of their own.** Berkeley Lab labels 138 of the panel's projects coal, 77 nuclear, 53 oil and 24 diesel, and the panel counts them all as "other".
-- **Compare PDF readers.** On my laptop, PyMuPDF took 143.5 seconds to read AG1-321's 65-page report with its tables added in Markdown, a simple text format, and gave 365,148 characters. Without the Markdown tables it took 0.3 seconds and gave 133,495. I haven't measured whether the tables help the extraction.
+- **Compare PDF readers.** On my laptop, PyMuPDF took about 140 seconds to read AG1-321's 65-page report with its tables added in Markdown, a simple text format, and gave 365,148 characters. Without the Markdown tables it took under half a second and gave 133,495. I haven't measured whether the tables help the extraction.
 - **Move off `langchain-community`,** which provides the PDF readers and is [no longer actively maintained](https://github.com/langchain-ai/langchain-community/issues/674).
 - **Let `search_studies` search one project's report,** so a question about one project doesn't bring back passages from others.
 - **Allow `WITH` queries in `query_queue`,** and stop queries that run too long.
