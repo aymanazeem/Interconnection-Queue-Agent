@@ -5,7 +5,6 @@ Changes I plan or propose, starting with the most urgent.
 ## Next
 
 - **Run the paid steps.** Embed the reports, extract their costs and run the evaluation. Then add the reports of AC2-093, AF1-236 and AF2-353, which aren't in the default sample, and check their extracted costs against the figures I read from them by hand. This needs OpenAI credits.
-- **Correct the agent's instructions.** Two of its background findings don't match Berkeley Lab's PJM study (see the README's limitations), so I'll correct them and give each finding its source. I'll also remove the instruction to treat a quoted cost as an upper bound, which no cited source supports.
 
 ## Method
 
@@ -15,8 +14,6 @@ Changes I plan or propose, starting with the most urgent.
 - **Check which megawatts the extraction copies.** AC2-093's report gives 675 MW of output, of which PJM counts 429.4 MW as capacity. Its cost per kW depends on which one the model takes.
 - **Compare PDF readers.** On my laptop, PyMuPDF took about 140 seconds to read AG1-321's 65-page report with its tables added in Markdown, a simple text format, and gave 365,148 characters. Without the Markdown tables it took under half a second and gave 133,495. I haven't measured whether the tables help the extraction.
 - **Move off `langchain-community`,** which provides the PDF readers and is [no longer actively maintained](https://github.com/langchain-ai/langchain-community/issues/674).
-- **Let `search_studies` search one project's report,** so a question about one project doesn't bring back passages from others.
-- **Allow `WITH` queries in `query_queue`,** and stop queries that run too long.
 - **Pin every package,** including the ones the pinned packages depend on.
 
 ## Scope
