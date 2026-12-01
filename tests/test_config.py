@@ -1,5 +1,6 @@
 import pytest
 from langchain_core.messages.ai import InputTokenDetails, UsageMetadata
+from pydantic import ValidationError
 
 from src.config import (
     PLACEHOLDER_API_KEY,
@@ -61,6 +62,18 @@ def test_dry_run_defaults_to_true(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_max_pdfs_defaults_to_twenty_five(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MAX_PDFS", raising=False)
     assert Settings(_env_file=None).max_pdfs == 25
+
+
+def test_the_last_queue_window_is_read_in_any_case(monkeypatch) -> None:
+    monkeypatch.setenv("PDF_LAST_WINDOW", " ag1 ")
+    assert Settings(_env_file=None).pdf_last_window == "AG1"
+
+
+@pytest.mark.parametrize("window", ["AG 1", "AG1-462", "1AG", "AG12"])
+def test_a_last_queue_window_that_names_no_window_is_refused(monkeypatch, window) -> None:
+    monkeypatch.setenv("PDF_LAST_WINDOW", window)
+    with pytest.raises(ValidationError, match="PDF_LAST_WINDOW should name a PJM queue window"):
+        Settings(_env_file=None)
 
 
 def test_a_dotenv_in_the_working_directory_is_ignored(monkeypatch, tmp_path) -> None:
