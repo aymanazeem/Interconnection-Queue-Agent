@@ -145,8 +145,9 @@ class Settings(BaseSettings):
     lbnl_data_end: date = date(2025, 12, 31)
 
     # the reference for --validate, Berkeley Lab's PJM cost data (January 2023,
-    # https://emp.lbl.gov/interconnection_costs), with costs read by hand from PJM's studies of
-    # 1,127 projects. it states no open licence, so it is downloaded for local use, never committed.
+    # https://emp.lbl.gov/publications/interconnection-cost-analysis-pjm), with costs read by hand
+    # from PJM's studies of 1,127 projects. it states no open licence, so it is downloaded for local
+    # use, never committed.
     lbnl_costs_url: str = (
         "https://eta-publications.lbl.gov/sites/default/files/pjm_costs_2022_clean_data.xlsx"
     )

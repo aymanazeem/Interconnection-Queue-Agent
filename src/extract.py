@@ -428,25 +428,29 @@ def run_validation() -> None:
         ) as client:
             path = fetch_lbnl_costs(client)
     except (httpx.HTTPError, ValueError) as error:
-        print(f"could not download Berkeley Lab's PJM cost data: {error}")
+        print(f"could not get Berkeley Lab's PJM cost data: {error}")
         return
     reference = load_lbnl_costs(path)
     rows = [(row, reference[row["queue_id"]]) for row in extracted if row["queue_id"] in reference]
     print(
-        f"{len(rows)} of {len(extracted)} projects with an extracted cost are in Berkeley Lab's "
-        "PJM cost data. Costs are in dollars per kW."
+        f"Projects with an extracted cost: {len(extracted)}. "
+        f"In Berkeley Lab's PJM cost data: {len(rows)}."
     )
     if not rows:
         return
     print(
+        "Costs are in dollars per kW. The difference is the extracted cost minus Berkeley Lab's, "
+        "and MW used is the megawatts the extracted cost was divided by."
+    )
+    print(
         f"{'queue_id':<12}{'extracted':>11}{'Berkeley Lab':>14}{'difference':>12}"
-        f"{'MW used':>10}{'nameplate MW':>14}  Berkeley Lab's study"
+        f"{'MW used':>10}{'Berkeley Lab MW':>17}  Berkeley Lab's study"
     )
     for row, (lbnl_cost, nameplate_mw, study) in rows:
         print(
             f"{row['queue_id']:<12}{row['cost_per_kw']:>11.2f}{lbnl_cost:>14.2f}"
             f"{row['cost_per_kw'] - lbnl_cost:>12.2f}{row['divided_by_mw']:>10.1f}"
-            f"{nameplate_mw:>14.1f}  {study}"
+            f"{nameplate_mw:>17.1f}  {study}"
         )
     print(
         "Berkeley Lab counts every cost except attachment facilities, divides by nameplate capacity "
@@ -471,7 +475,10 @@ def main() -> None:
     )
     args = parser.parse_args()
     if args.validate:
-        run_validation()
+        try:
+            run_validation()
+        except FileNotFoundError as error:
+            raise SystemExit(f"could not compare the costs: {error}") from error
         return
     require_key_for_paid_run()
     extract_all(rebuild=args.rebuild)

@@ -89,8 +89,8 @@ def fetch_lbnl_costs(client: httpx.Client) -> Path:
         settings.lbnl_costs_url,
         settings.lbnl_costs_sha256,
         settings.lbnl_costs_path,
-        "Check https://emp.lbl.gov/interconnection_costs, then update lbnl_costs_url and "
-        "lbnl_costs_sha256 in src/config.py",
+        "Check https://emp.lbl.gov/publications/interconnection-cost-analysis-pjm, then update "
+        "lbnl_costs_url and lbnl_costs_sha256 in src/config.py",
     )
 
 

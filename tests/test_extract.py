@@ -22,6 +22,7 @@ from src.extract import (
     compute_cost_per_kw,
     extract_all,
     extract_for_project,
+    main,
     network_upgrade_total,
     preview_chunks,
     retrieve_chunks,
@@ -423,16 +424,30 @@ def _serve_lbnl_costs(monkeypatch, rows: list[tuple[str, float, float]]) -> None
 
 def test_validation_sets_each_extracted_cost_beside_berkeley_labs(panel, monkeypatch, capsys) -> None:
     write_extract(StudyExtract(queue_id="z002", studied_mw=200, total_network_upgrade_cost_usd=80e6))
-    # no studied mw, so the cost is divided by the panel's 150 MW.
+    # one study omits its megawatts and one gives zero, so those costs are divided by the panel's
+    # 150 MW and 50 MW. z004 isn't in berkeley lab's data, and z005 has no extracted cost.
     write_extract(StudyExtract(queue_id="ac2115", total_network_upgrade_cost_usd=15e6))
-    _serve_lbnl_costs(monkeypatch, [("z002", 210.0, 410.0), ("z003", 50.0, 99.0)])
+    write_extract(StudyExtract(queue_id="z003", studied_mw=0.0, total_network_upgrade_cost_usd=5e6))
+    write_extract(StudyExtract(queue_id="z004", studied_mw=120, total_network_upgrade_cost_usd=12e6))
+    _serve_lbnl_costs(
+        monkeypatch,
+        [
+            ("ac2115", 160.0, 95.0),
+            ("z002", 210.0, 410.0),
+            ("z003", 60.0, 99.0),
+            ("z005", 300.0, 50.0),
+        ],
+    )
 
     run_validation()
     out = capsys.readouterr().out
-    assert "1 of 2 projects with an extracted cost" in out
-    table = [line.split(maxsplit=6) for line in out.splitlines() if line.startswith("z0")]
+    assert "Projects with an extracted cost: 4. In Berkeley Lab's PJM cost data: 3." in out
+    table = [line.split(maxsplit=6) for line in out.splitlines() if line.startswith(("ac", "z0"))]
+    study = "System Impact, August 2021"
     assert table == [
-        ["z002", "400.00", "410.00", "-10.00", "200.0", "210.0", "System Impact, August 2021"]
+        ["ac2115", "100.00", "95.00", "5.00", "150.0", "160.0", study],
+        ["z002", "400.00", "410.00", "-10.00", "200.0", "210.0", study],
+        ["z003", "100.00", "99.00", "1.00", "50.0", "60.0", study],
     ]
 
 
@@ -453,7 +468,28 @@ def test_validation_says_so_when_the_cost_data_cannot_be_downloaded(panel, monke
 
     monkeypatch.setattr("src.extract.fetch_lbnl_costs", offline)
     run_validation()
-    assert "could not download Berkeley Lab's PJM cost data: no network" in capsys.readouterr().out
+    assert "could not get Berkeley Lab's PJM cost data: no network" in capsys.readouterr().out
+
+
+def test_validation_says_so_when_the_cost_data_fails_its_checksum(panel, monkeypatch, capsys) -> None:
+    write_extract(StudyExtract(queue_id="z002", studied_mw=200, total_network_upgrade_cost_usd=80e6))
+    served = httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"another file"))
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: served)
+
+    run_validation()
+    out = capsys.readouterr().out
+    assert "could not get Berkeley Lab's PJM cost data: the downloaded" in out
+    assert "not the pinned" in out
+    assert not settings.lbnl_costs_path.exists()
+
+
+def test_validation_without_a_panel_says_to_build_one(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr("sys.argv", ["extract", "--validate"])
+    with pytest.raises(SystemExit, match="could not compare the costs: no panel at .*make panel"):
+        main()
 
 
 def test_compute_cost_per_kw_falls_back_to_panel_capacity_when_the_study_omits_mw() -> None:
