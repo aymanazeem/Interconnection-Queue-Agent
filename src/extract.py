@@ -450,9 +450,10 @@ def run_validation() -> None:
         )
     print(
         "Berkeley Lab counts every cost except attachment facilities, divides by nameplate capacity "
-        "and gives 2022 dollars. The extracted cost is the study's network upgrades in its own year's "
-        "dollars, divided by the MW used. So the two can differ even when both are read correctly, "
-        "and more so if Berkeley Lab read a different study from the report in data/raw/pdfs."
+        "and gives 2022 dollars. The extracted cost is the study's network upgrades, probably in "
+        "the dollars of the study's year, as Berkeley Lab assumes, divided by the MW used. So the "
+        "two can differ even when both are read correctly, and more so if Berkeley Lab read a "
+        "different study from the report in data/raw/pdfs."
     )
 
 
