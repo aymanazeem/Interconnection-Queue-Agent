@@ -2,7 +2,7 @@
 
 An agent that answers plain-English questions about power projects that have applied to connect to PJM's grid. PJM is the grid operator across 13 US states and the District of Columbia. The agent gets its numbers from exact database queries, and its explanations from PJM's study reports.
 
-For example, you can ask which solar projects look most at risk of withdrawing, and why. The agent finds the projects and their estimated costs in the data, searches the reports for the grid upgrades behind those costs, and says where each figure came from.
+For example, you can ask which solar projects look most at risk of withdrawing, and why. The agent is built to find the projects and their estimated costs in the data, search the reports for the grid upgrades behind those costs, and say where each figure came from. I haven't yet run it with OpenAI's live models, so its answers are untested (see [Limitations](#limitations)).
 
 ## Why I built this
 
@@ -58,7 +58,7 @@ These figures come from runs on 30 November 2026 at the default settings.
 
 ## Quickstart
 
-You need Linux, or a Mac with Apple silicon and macOS 14 or later ([other systems](docs/decisions.md#every-installed-package-is-pinned)), with Python 3.11 to 3.14 and `make`. For the paid steps, you also need an OpenAI API key: the password that lets the code use OpenAI's models and bills your OpenAI account.
+You need Linux on a 64-bit Intel, AMD or Arm processor, with glibc, its standard system library, at version 2.28 or later (`ldd --version` shows yours), or a Mac with Apple silicon and macOS 14 or later ([other systems](docs/decisions.md#every-installed-package-is-pinned)), with Python 3.11 to 3.14 and `make`. For the paid steps, you also need an OpenAI API key: the password that lets the code use OpenAI's models and bills your OpenAI account.
 
 ```
 make install              # creates .venv and installs the pinned packages
@@ -101,7 +101,7 @@ You can also save a report yourself, as `data/raw/pdfs/<queue ID>.pdf`, with the
 
 ## Cost
 
-Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed` and `make extract` say how much they would send and estimate its cost, and the agent gives a fixed reply. OpenAI charges by the token, a chunk of text a few characters long. The prices this project uses are in `src/config.py`.
+Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed` says how much it would send and estimates its cost. `make extract` does the same, but only for reports already embedded. Embedding is a paid step, so until it has run, `make extract` says there is nothing to extract. In a dry run, the agent gives a fixed reply. OpenAI charges by the token, a chunk of text a few characters long. The prices this project uses are in `src/config.py`.
 
 - **Embedding the 25 default reports** is estimated at $0.0396: 1,980,104 tokens at $0.02 per million. The dry run, which reads all 25 PDFs, took about 20 minutes on my laptop.
 - **Extraction and questions.** I haven't measured these yet. Extraction sends the model up to seven passages per report, never a whole PDF.
@@ -120,9 +120,9 @@ Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed
 - **Study costs are preliminary estimates, not final bills.** They are the grid operator's estimates at the time of the study, and a later study can change them.
 - **PJM only.** The panel holds PJM's projects, and the reports are PJM's.
 - **`make fetch` only looks for reports of projects in the AG1 window or an earlier one, and the default sample is narrow.** See [What the data holds now](#what-the-data-holds-now).
-- **The paid steps haven't run yet.** Embedding the reports, extracting their costs, asking the agent questions and the evaluation all call OpenAI's paid models, and I haven't run any of them. The agent and the extraction use `gpt-6-luna` ([why](docs/decisions.md#the-models-gpt-6-luna-with-reasoning-off)), and no request has gone to it yet. So I haven't confirmed that OpenAI accepts the settings the code sends, or that the costs the code reports match OpenAI's bill. Nor have I measured how accurately the model extracts costs, how well the agent answers, or what either costs. The offline tests use a stand-in for OpenAI, so they check what the code sends, not what OpenAI does with it.
+- **The paid steps haven't run yet.** Embedding the reports, extracting their costs, asking the agent questions and the evaluation all call OpenAI's paid models, and I haven't run any of them. The agent and the extraction use `gpt-6-luna` ([why](docs/decisions.md#the-models-gpt-6-luna-with-reasoning-off)). Only a connection test of two short requests, with the same model settings, has reached it. So I haven't confirmed that OpenAI accepts the agent's tool calls or the extraction's reply format, the fixed set of fields it asks the model to fill in, or that the costs the code reports match OpenAI's bill. Nor have I measured how accurately the model extracts costs, how well the agent answers, or what either costs. The offline tests use a stand-in for OpenAI, so they check what the code sends, not what OpenAI does with it.
 - **The model can misread a report.** It can miss or misread a figure, and its output can vary between runs, so check any cost that matters against its report.
-- **My cost per kW is defined differently from Berkeley Lab's.** Berkeley Lab counts every cost except attachment facilities as network cost, divides by the plant's nameplate capacity (its rated maximum output) and converts to 2022 dollars. I use the report's own network upgrade total, or if it gives none, its total minus the cost of the physical connection. Either can leave out connection work that Berkeley Lab counts. I divide by the megawatts the study assessed, or by the panel's capacity if it gives none, and don't adjust for inflation. `--validate` shows both costs for each project Berkeley Lab covers, once its cost is extracted.
+- **My cost per kW is defined differently from Berkeley Lab's.** Berkeley Lab counts every cost except attachment facilities as network cost, divides by the plant's nameplate capacity (its rated maximum output) and converts to 2022 dollars. I use the report's own network upgrade total, or if it gives none, its total minus the cost of the physical connection. Either can leave out connection work that Berkeley Lab counts. I divide by the megawatts the study assessed, or by the panel's capacity if it gives none, and don't adjust for inflation. Each of the 25 default reports gives two sizes on its title page: the plant's full output, and the part of that output PJM counts as capacity (PJM's own term, not the nameplate capacity above), which is smaller in 22 of them. AC2-093's report gives 675 MW and 429.4 MW, so its cost per kW is $413 or $649, depending on which one is used. I haven't yet tested which one the model copies ([future work](docs/future_work.md#method)). `--validate` shows both costs for each project Berkeley Lab covers, once its cost is extracted.
 - **Withdrawal risk is reasoning, not prediction.** The agent weighs a project's costs against four research findings, each with its source ([what it is told](docs/decisions.md#what-the-agent-is-told-about-withdrawals)), and describes the risk. It is told never to say a project will certainly withdraw. It isn't a statistical model trained on past withdrawals.
 
 ## Project layout
@@ -155,10 +155,10 @@ Python 3.11 to 3.14, LangChain and LangGraph for the agent, and OpenAI's models:
 
 | Data | What I use it for | Licence and terms |
 |---|---|---|
-| [Berkeley Lab, Queued Up: 2026 Edition](https://emp.lbl.gov/publications/queued-2026-edition-characteristics) ([data file](https://eta-publications.lbl.gov/sites/default/files/2026-05/lbnl_ix_queue_data_file_thru2025.xlsx)) | The panel, and the national figures on completion and withdrawal | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), credited to Lawrence Berkeley National Laboratory and GridTracker. `make data` downloads it, and Git ignores it. |
+| [Berkeley Lab, Queued Up: 2026 Edition](https://emp.lbl.gov/publications/queued-2026-edition-characteristics) ([data file](https://eta-publications.lbl.gov/sites/default/files/2026-05/lbnl_ix_queue_data_file_thru2025.xlsx)) | The panel, and the national figures on completion and withdrawal | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), credited to Lawrence Berkeley National Laboratory and GridTracker, as Berkeley Lab's [copyright notice](https://eta-publications.lbl.gov/publications/queued-2026-edition-characteristics) for the file asks. `make data` downloads it, and Git ignores it. |
 | [Berkeley Lab, PJM interconnection cost data](https://emp.lbl.gov/publications/interconnection-cost-analysis-pjm) ([data file](https://eta-publications.lbl.gov/sites/default/files/pjm_costs_2022_clean_data.xlsx)), by Seel and others, with Exeter Associates (January 2023) | The costs `--validate` compares with: network costs read by hand from PJM's studies of 1,127 projects | It states no open licence. Its copyright notice only reserves a licence for the US government to publish or reproduce it. `--validate` downloads it for your own use, and Git ignores it. |
 | PJM study reports, such as [AC2-093's](https://www.pjm.com/pjmfiles/pub/planning/project-queues/impact_studies/ac2093_imp.pdf) | The passages the agent reads, and the costs | © PJM Interconnection, all rights reserved. `make fetch` downloads them for your own use, and Git ignores them. |
-| PJM's live queue, through [gridstatus](https://github.com/gridstatus/gridstatus) (optional) | An alternative to Berkeley Lab's data | PJM's terms apply (see its [legal page](https://www.pjm.com/about-pjm/legal.aspx)). The data stays on your computer. |
+| PJM's live queue, through [gridstatus](https://github.com/gridstatus/gridstatus) (optional) | An alternative to Berkeley Lab's data | PJM's terms apply (see its [legal page](https://www.pjm.com/m/About-PJM/Legal)). The data stays on your computer. |
 
 Research and other sources:
 
