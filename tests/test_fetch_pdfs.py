@@ -295,8 +295,8 @@ def test_the_fetch_stops_when_pjms_site_cant_be_reached(pjm, six_projects, capsy
     assert "stopped early" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("status", [403, 429, 503])
-def test_an_error_other_than_not_found_stops_the_fetch_rather_than_counting_as_no_report(
+@pytest.mark.parametrize("status", [302, 403, 429, 503])
+def test_a_redirect_or_an_error_other_than_not_found_stops_the_fetch_rather_than_counting_as_no_report(
     pjm, six_projects, status, capsys
 ) -> None:
     impact_url, _ = build_study_urls(six_projects[0])

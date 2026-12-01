@@ -150,7 +150,7 @@ The model names and prices live in `src/config.py`.
 
 ## Which reports `make fetch` downloads
 
-**Decision.** `make fetch` looks for reports for active and withdrawn projects in PJM's AG1 queue window or an earlier one (`pdf_last_window` in `src/config.py`). It takes the most recent applications first, with ties broken by queue ID. It moves past any project that has no report at either of the two addresses it tries, and stops once it has 25 reports (`MAX_PDFS`) or has tried 50 projects (two for each report it wants, `pdf_candidates_per_report`). An address has no report when PJM answers 404 or 410 (not found, or gone). If PJM's site can't be reached, or gives any other error, such as a refusal or a server error, the fetch stops at once and exits with an error. `python -m src.fetch_pdfs --ids` fetches named projects' reports instead.
+**Decision.** `make fetch` looks for reports for active and withdrawn projects in PJM's AG1 queue window or an earlier one (`pdf_last_window` in `src/config.py`). It takes the most recent applications first, with ties broken by queue ID. It moves past any project that has no report at either of the two addresses it tries, and stops once it has 25 reports (`MAX_PDFS`) or has tried 50 projects (two for each report it wants, `pdf_candidates_per_report`). An address has no report when PJM answers 404 or 410 (not found, or gone). If PJM's site can't be reached, or answers with a redirect or any other error, such as a refusal or a server error, the fetch stops at once and exits with an error. `python -m src.fetch_pdfs --ids` fetches named projects' reports instead.
 
 **Why.**
 - **The later windows' reports aren't at these addresses.** None of the 21 projects I tried from the AG2, AH1 and AH2 windows has a report at either one.
@@ -165,12 +165,12 @@ The model names and prices live in `src/config.py`.
 - **A hand-picked list.** It could give a more varied sample (see [future work](future_work.md)), but someone would have to choose it and keep it in step with the data.
 
 **Evidence.**
-- On 30 November 2026, `make fetch` tried 28 projects. AG1-392A, AG1-392B and AG1-392C had no report, and it took the next 25. PJM answered 404 at both addresses for each of the three.
+- On 30 November 2026, `make fetch` tried 28 projects. AG1-392A, AG1-392B and AG1-392C had no report, and it took the next 25. PJM answered 404, without redirecting, at both addresses for each of the three.
 - Tests check that the selection keeps to the windows up to AG1 whatever the dates, takes projects that applied on the same day in order of queue ID, and reads both forms of queue ID, such as AG1-462 and T179, including those that end in a letter.
 - Tests check that the fetch moves past projects without a report until it has enough, counts reports already on disk, stops at its limit of projects, and fetches named projects once each, reporting any queue ID the panel doesn't hold.
 - Against a stand-in for PJM's site, tests check that the fetch:
   - treats a 404, a 410 or a web page sent in place of a PDF as no report;
-  - stops, naming the error, at a refusal, a request to slow down or a server error, or when the site can't be reached;
+  - stops, naming the error, at a refusal, a request to slow down, a redirect or a server error, or when the site can't be reached;
   - leaves nothing that a later run would skip when a download is interrupted.
 
 **Trade-offs.**

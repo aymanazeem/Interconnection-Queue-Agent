@@ -6,8 +6,8 @@ study urls and saves whichever one exists to data/raw/pdfs/{queue_id}.pdf, until
 max_pdfs of them are on disk or it has tried pdf_candidates_per_report projects for
 each report it wants. Some projects have no study at either url, and PJM answers 404
 for those. That is normal, so the fetch moves on to the next project. If PJM's site
-can't be reached, or gives any other error, such as a refusal or a server error, it
-stops.
+can't be reached, or answers with a redirect or any other error, such as a refusal
+or a server error, it stops.
 --ids fetches named projects instead.
 
 Panel ids are stored uppercase and hyphenated, for example AC2-115, but the PJM
@@ -44,6 +44,7 @@ FEASIBILITY_STUDY_URL = (
 PDF_MAGIC = b"%PDF"
 # pjm answers 404 for a report it doesn't have. any other error, such as a refusal, a rate limit
 # or a server error, says nothing about whether the report exists, so it stops the fetch instead.
+# a redirect, which the fetch doesn't follow, stops it too. pjm sent none for any report checked.
 NO_REPORT_STATUSES = {404, 410}
 
 # fetch tuning. retries cover transient connection drops, not missing files. the timeout is
