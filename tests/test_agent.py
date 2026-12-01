@@ -419,6 +419,7 @@ def test_system_prompt_carries_the_findings_and_the_withdrawal_caveats() -> None
     # the research costs and cost_per_kw differ in their dollars and in the megawatts they divide by.
     assert "2022 dollars per kw of each plant's nameplate capacity" in lowered
     assert "megawatts the study assessed" in lowered
+    assert "or of capacity_mw when the study gives none" in lowered
 
 
 def test_the_agent_asks_with_reasoning_off_and_both_tools_on_chat_completions(monkeypatch) -> None:

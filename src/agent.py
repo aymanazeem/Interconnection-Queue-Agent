@@ -74,8 +74,9 @@ finding. When you set a panel figure beside those findings, say whether you are 
 summing capacity and whether the subset lines up, so a project count is not read as the same basis as \
 a capacity share. The research costs are in 2022 dollars per kW of each plant's nameplate capacity. \
 cost_per_kw is one study's network upgrade estimate, likely in the dollars of the study's own year, as \
-Berkeley Lab assumes for PJM's studies, and per kW of the megawatts the study assessed, which can differ \
-from nameplate capacity. So treat a comparison between them as a rough guide. \
+Berkeley Lab assumes for PJM's studies. It is per kW of the megawatts the study assessed, which can \
+differ from nameplate capacity, or of capacity_mw when the study gives none. So treat a comparison \
+between them as a rough guide. \
 Quoted study costs are preliminary estimates, not settled amounts, and a later study can change \
 them. When the evidence is thin, say so rather than filling the gap."""
 

@@ -111,7 +111,7 @@ The model names and prices live in `src/config.py`.
 - Tests check that a `WITH` query runs, that a `WITH` that tries to delete rows fails and leaves the table unchanged, and that a deliberately slow join is stopped with a plain message.
 - DuckDB hands back a large result a batch at a time, so the stop can land while the rows are being read. DuckDB then sometimes reports it as a different error. Tests check that both get the same plain message.
 - Further tests check that a query that would return billions of rows reads only the first 51, that a result with two columns of the same name is refused, and that words which only begin like `SELECT` or `WITH`, such as `selection` and `WITHOUT`, are refused.
-- On my laptop, typical queries on the panel, including a `WITH`, a join and a join of the panel to itself, each took under 40 milliseconds, opening the connection included.
+- On my laptop, typical queries on the panel, including a `WITH`, a join and a join of the panel to itself, each took under 50 milliseconds, opening the connection included.
 
 **Trade-off.** A heavy but legitimate query on a much larger panel could hit the limit. It is one setting, `QUERY_TIMEOUT_SECONDS` in `src/config.py`, next to the row limit, `MAX_QUERY_ROWS`.
 
@@ -145,7 +145,7 @@ The instructions also say that a quoted study cost is a preliminary estimate, wh
 - **The agent should reason from published evidence and cite it.** Each finding keeps its source's scope: national or PJM only, capacity or project counts, the years it covers, and whether a cost is an average or a median.
 - **The panel's cost is network upgrades only.** So the agent gets Berkeley Lab's network upgrade averages to compare `cost_per_kw` with, not total costs.
 - **Averages alone mislead.** Costs are so uneven that the averages sit well above the typical project. The medians, which the brief gives for total cost in these years, show where the middle project sits.
-- **The dollars and the megawatts differ.** Berkeley Lab's figures are in 2022 dollars per kW of nameplate capacity, the plant's rated maximum output. `cost_per_kw` is likely in the dollars of its study's year, as Berkeley Lab assumes for PJM's studies (page 4), and is per kW of the megawatts the study assessed. The two sizes can differ: AG1-462 has a capacity of 255 MW in the panel, but [its report](https://www.pjm.com/pjmfiles/pub/planning/project-queues/feas_docs/ag1462_fea.pdf) studied 300 MW. The agent is told this, and to treat a comparison between them as a rough guide.
+- **The dollars and the megawatts differ.** Berkeley Lab's figures are in 2022 dollars per kW of nameplate capacity, the plant's rated maximum output. `cost_per_kw` is likely in the dollars of its study's year, as Berkeley Lab assumes for PJM's studies (page 4), and is per kW of the megawatts the study assessed, or of the panel's capacity if the study gives none. The two sizes can differ: AG1-462 has a capacity of 255 MW in the panel, but [its report](https://www.pjm.com/pjmfiles/pub/planning/project-queues/feas_docs/ag1462_fea.pdf) studied 300 MW of output, of which PJM counts 180 MW as capacity. The agent is told this, and to treat a comparison between them as a rough guide.
 
 **Alternatives.**
 - **No findings at all.** The agent would judge risk from a project's own numbers with nothing to compare them with, or from what it learned in training, which it can't cite.
@@ -161,7 +161,7 @@ Tests check that each finding ends with its source, and that the findings keep t
 
 **Uncertain.**
 - **Ageing figures.** The PJM brief covers studies up to 2022. It notes that FERC had just approved PJM's reform of its queue, which studies projects in clusters and aims at greater cost certainty, so newer projects may differ.
-- **Close, not identical, costs.** Berkeley Lab counts every cost in a PJM study except the attachment facilities as network cost, and divides by nameplate capacity. `cost_per_kw` uses the study's own network upgrade total, or the total less the physical interconnection cost, and divides by the megawatts the study assessed. A physical interconnection cost can hold more than the attachment facilities: AF1-236's report also puts two substation breakers there. So the two can differ for the same study (see the README's [limitations](../README.md#limitations)).
+- **Close, not identical, costs.** Berkeley Lab counts every cost in a PJM study except the attachment facilities as network cost, and divides by nameplate capacity. `cost_per_kw` uses the study's own network upgrade total, or the total less the physical interconnection cost, and divides by the megawatts the study assessed, or by the panel's capacity if the study gives none. A physical interconnection cost can hold more than the attachment facilities: AF1-236's report also puts two substation breakers there. So the two can differ for the same study (see the README's [limitations](../README.md#limitations)).
 - **How the agent uses them.** Only the evaluation measures whether the agent weighs the findings sensibly rather than just quoting them, and I haven't run it yet.
 
 ## Rebuilding the panel keeps the extracted costs
