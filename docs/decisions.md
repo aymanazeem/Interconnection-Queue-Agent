@@ -217,7 +217,7 @@ The model names and prices live in `src/config.py`.
 
 **Evidence.**
 - I read every PDF I have, 34 files with 1,556 pages, with both the old loaders and the new code: 28 AG1 reports, including the default 25, five reports of AC2-093, AF1-236 and AF2-353 of up to 206 pages, and the test fixture. Every page came out the same, with both readers.
-- For every short arrangement of letters, spaces and line breaks, 186,873 in all, with and without a table, the new code puts the table where the old loader's own code does.
+- For every short text made of a letter, spaces and line breaks, with each of two tables and with none, 186,873 cases in all, the new code puts the table where the old loader's own code does.
 - The embedding dry run on the default 25 reports gives the same 5,499 passages and 1,980,104 tokens as before.
 - Tests check where a table goes on a page, that a ruled cost table keeps each cost and its amount on one row, that `--loader pypdf` adds no tables, and that pages are numbered from 0.
 
