@@ -58,7 +58,7 @@ These figures come from runs on 30 November 2026 at the default settings.
 
 ## Quickstart
 
-You need Python 3.11 to 3.14, `make`, and, for the paid steps, an OpenAI API key: the password that lets the code use OpenAI's models and bills your OpenAI account.
+You need Linux, or a Mac with Apple silicon and macOS 14 or later ([other systems](docs/decisions.md#every-installed-package-is-pinned)), with Python 3.11 to 3.14 and `make`. For the paid steps, you also need an OpenAI API key: the password that lets the code use OpenAI's models and bills your OpenAI account.
 
 ```
 make install              # creates .venv and installs the pinned packages

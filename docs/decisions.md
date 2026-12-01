@@ -217,28 +217,29 @@ The model names and prices live in `src/config.py`.
 
 **Evidence.**
 - I read every PDF I have, 34 files with 1,556 pages, with both the old loaders and the new code: 28 AG1 reports, including the default 25, five reports of AC2-093, AF1-236 and AF2-353 of up to 206 pages, and the test fixture. Every page came out the same, with both readers.
-- For every short text made of a letter, spaces and line breaks, with each of two tables and with none, 186,873 cases in all, the new code puts the table where the old loader's own code does.
-- The embedding dry run on the default 25 reports gives the same 5,499 passages and 1,980,104 tokens as before.
-- Tests check where a table goes on a page, that a ruled cost table keeps each cost and its amount on one row, that `--loader pypdf` adds no tables, and that pages are numbered from 0.
+- For every short text made of a letter, spaces and line breaks, and 300,000 random longer ones, each with no table, one or two, the new code puts the tables where the old loader's own code does: 938,288 cases, with no difference.
+- The embedding dry run on the default 25 reports gives 5,499 passages and 1,980,104 tokens with either the old loaders or the new code.
+- Tests check that a page with a footer and two tables comes out exactly as each old loader made it. They also check where a table goes on a page, that a ruled cost table keeps each cost and its amount on one row, that `--loader pypdf` adds no tables, and that pages are numbered from 0.
 
 **Trade-offs.**
-- To keep the passages the same, the new code keeps two habits of the old loader. A table's text appears twice, once as the page reads and once in Markdown. And the Markdown goes in near the end of the page, not where the table is.
-- A passage now records only its page, project and file name. The old loaders also stored up to 14 details of the PDF, such as its file path, page count and creation date, which nothing read. Passages embedded before keep them.
+- To keep the passages the same, the new code keeps two habits of the old loader. A table's text appears twice, once as the page reads and once in Markdown. And in PJM's reports the Markdown goes at the end of the page, after its footer, not where the table is.
+- A passage now records only its page, project and file name. The old PyMuPDF loader also stored 14 details of the PDF, such as its file path, page count and creation date, and the PyPDF one as many as the file holds. Nothing read them.
 
 ## Every installed package is pinned
 
-**Decision.** `requirements.in` lists the 24 packages the project uses directly, each at an exact version. `make lock` runs [uv](https://docs.astral.sh/uv/), a tool that works out which versions of Python packages fit together, to pin these and every package they need in `requirements.txt`: 139 packages, for Python 3.11 to 3.14 on any operating system. Where a package needs a different version on some systems, a condition picks it. numpy, for example, is 2.4.6 on Python 3.11, and 2.5.5, which needs Python 3.12 or later, from 3.12. `make install` and the GitHub checks install `requirements.txt` with pip.
+**Decision.** `requirements.in` lists the 24 packages the project uses directly, each at an exact version. `make lock` runs [uv](https://docs.astral.sh/uv/), a tool that works out which versions of Python packages fit together, to pin these and every package they need in `requirements.txt`: 139 packages, for Python 3.11 to 3.14. Where a package needs a different version on some systems, a condition picks it. numpy, for example, is 2.4.6 on Python 3.11, and 2.5.5, which needs Python 3.12 or later, from 3.12. `make install` and the GitHub checks install `requirements.txt` with pip, Python's standard installer. It installs on Linux, on Windows with an Intel or AMD processor, and on Macs with Apple silicon and macOS 14 or later.
 
 **Why.** `requirements.txt` used to pin only the packages the project uses directly. pip chose the newest release of the more than 100 others they need on the day of the install, so a new release of any of them could change or break an install with no change to this repository.
 
 **Alternatives.**
 - **`pip freeze`,** which lists what one environment has installed. It would pin what one Python version on one system needs, such as numpy 2.5.5, which doesn't install on Python 3.11.
-- **pip-tools,** the older tool for this job. [Its README](https://github.com/jazzband/pip-tools#cross-environment-usage-of-requirementsinrequirementstxt-and-pip-compile) says to run it on each Python version and system separately, so each would need its own file.
+- **pip-tools,** the older tool for this job. [Its README](https://github.com/pypa/pip-tools#cross-environment-usage-of-requirementsinrequirementstxt-and-pip-compile) says to run it on each Python version and system separately, so each would need its own file.
 - **A fingerprint (hash) of every file,** which pip checks before it installs anything. It guards against a download being swapped for another file, but makes `requirements.txt` nine times longer: 4,333 lines rather than 476.
-- **uv's own project files,** `pyproject.toml` and `uv.lock`. Installing from them needs uv. pip reads `requirements.txt`, so installing still needs only Python.
+- **uv's project mode,** which lists the packages in `pyproject.toml`, Python's standard project file, and pins them in `uv.lock`, which only uv reads. Installing would then need uv. pip reads `requirements.txt`, so installing still needs only Python.
 
-**Evidence.** I installed `requirements.txt` into new environments for Python 3.11 and 3.14 with uv, and for 3.13 with pip, as `make install` does, and every test passed in each. Running `make lock` again gives the same file. The GitHub checks install it with pip on Linux, with Python 3.11 and 3.14.
+**Evidence.** I installed `requirements.txt` into new virtual environments, separate installs of Python and its packages, for Python 3.11 and 3.14 with uv, and for 3.13 with pip, as `make install` does, and every test passed in each. Running `make lock` again gives the same file. The GitHub checks install it with pip on Linux, with Python 3.11 and 3.14. Asked to use only ready-made packages, uv finds one for every pinned package on each system above, with Python 3.11 and 3.14. A test checks that `requirements.txt` pins each package in `requirements.in` at the same version.
 
 **Trade-offs.**
+- Exact versions can rule out older computers. The pinned onnxruntime, which Chroma needs, has no ready-made package for Intel Macs or for macOS 13 or earlier, so `make install` fails on them. `requirements.in` leaves onnxruntime unpinned, and on a Mac with Apple silicon and macOS 13, with Python 3.11 to 3.13, uv finds a ready-made package for everything it needs, with an older onnxruntime. So there, after `make install` fails, `.venv/bin/pip install -r requirements.in` should work.
 - Changing a package needs uv as well as pip: edit `requirements.in`, then run `make lock`.
 - Nothing updates by itself, security fixes included. `make lock` keeps the versions already in `requirements.txt` where they still fit. To move them to the newest versions, delete `requirements.txt` and run `make lock`. The 24 packages in `requirements.in` move only when I change them there.

@@ -25,14 +25,15 @@ COLLECTION_NAME = "pjm_studies"
 # used only if the configured embed model is not in tiktoken's built in table.
 FALLBACK_ENCODING = "cl100k_base"
 
-# a page's tables go in at its last paragraph break but one, or its only break, so a footer stays
-# last, and at the end of a page with no break. this is where langchain-community's loader put
-# them, so the pages, and so the chunks, are the same as with that loader.
+# langchain-community's loader put a page's tables at its last paragraph break but one, or its only
+# one, looking for three line breaks before two at each step, and at the end of a page with none.
+# pymupdf's text of pjm's reports has no blank lines, so there the tables always go last. keeping
+# the rule keeps the pages, and so the chunks, the same as with that loader.
 PARAGRAPH_BREAKS = ("\n\n\n", "\n\n")
 
 
 def insert_tables(text: str, tables: str) -> str:
-    """Put a page's tables between two of its paragraphs, at the last break but one."""
+    """Put a page's tables where langchain-community's loader put them."""
 
     def insert(text: str, skip_last: bool) -> str | None:
         for paragraph_break in PARAGRAPH_BREAKS:

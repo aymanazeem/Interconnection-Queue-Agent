@@ -33,7 +33,7 @@ $(PIP):
 	@$(PYTHON) -c 'import sys; v = sys.version_info[:2]; sys.exit("Python 3.11 to 3.14 is needed, found %s. Try: make install PYTHON=python3.13" % sys.version.split()[0]) if not (3, 11) <= v <= (3, 14) else None'
 	$(PYTHON) -m venv .venv
 
-# pins requirements.in, and every package it needs, for Python 3.11 to 3.14 on any system, with uv
+# pins requirements.in, and every package it needs, for Python 3.11 to 3.14, with uv
 # (https://docs.astral.sh/uv/). it keeps the versions already in requirements.txt where they still
 # fit, so only a change to requirements.in moves them.
 lock:
