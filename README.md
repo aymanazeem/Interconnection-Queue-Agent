@@ -8,7 +8,7 @@ For example, you can ask which solar projects look most at risk of withdrawing, 
 
 Before a new power plant can connect to the grid, it joins a waiting list called an interconnection queue. The grid operator, the organisation that runs the grid in that area, then studies what the connection would need and cost. Most projects never get built. Lawrence Berkeley National Laboratory (Berkeley Lab), a US Department of Energy laboratory, tracks these queues. Of the capacity that asked to connect between 2000 and 2020, it found that 13% was running by the end of 2025 and 75% had withdrawn ([Queued Up](https://emp.lbl.gov/publications/queued-2026-edition-characteristics)).
 
-Cost is one reason. A study can find that the grid needs network upgrades, such as new lines or bigger substations, before the plant can connect, and the plant may have to pay for them. Projects told they need large upgrades tend to withdraw ([Gorman and others, 2025](https://doi.org/10.1016/j.joule.2024.11.008)). In PJM, projects that withdrew had the highest estimated costs on average, "likely a key driver for those withdrawals". For recent withdrawn projects, network upgrades made up 94% of those costs ([Berkeley Lab, 2023](https://eta-publications.lbl.gov/sites/default/files/berkeley_lab_2023.1.12-_pjm_interconnection_costs.pdf)). A withdrawal can also mean new studies for the projects behind it in the queue, which can delay them and raise their costs. The Federal Energy Regulatory Commission (FERC), the US regulator of interstate power transmission, says so in [Order No. 2023](https://www.govinfo.gov/content/pkg/FR-2023-09-06/html/2023-16628.htm) (paragraph 47).
+Cost is one reason. A study can find that the grid needs network upgrades, such as new lines or bigger substations, before the plant can connect, and the plant may have to pay for them. Projects told they need large upgrades tend to withdraw ([Gorman and others, 2025](https://doi.org/10.1016/j.joule.2024.11.008)). In PJM, projects that withdrew had the highest estimated costs on average, "likely a key driver for those withdrawals". For recent withdrawn projects, network upgrades made up 94% of their average cost ([Berkeley Lab, 2023](https://eta-publications.lbl.gov/sites/default/files/berkeley_lab_2023.1.12-_pjm_interconnection_costs.pdf)). A withdrawal can also mean new studies for the projects behind it in the queue, which can delay them and raise their costs. The Federal Energy Regulatory Commission (FERC), the US regulator of interstate power transmission, says so in [Order No. 2023](https://www.govinfo.gov/content/pkg/FR-2023-09-06/html/2023-16628.htm) (paragraphs 47 and 49).
 
 The data that explains this sits in two places. Berkeley Lab's queue data is a tidy table of each project's size, fuel, dates and status, such as active or withdrawn. The estimated costs, and the reasons for them, are in PJM's study reports: long PDFs full of tables. For its PJM cost study, Berkeley Lab read the costs out of the reports by hand, at 30 to 50 minutes per project on average. I wanted to see whether a language model, the kind of AI behind ChatGPT, could do that reading, and whether an agent could then answer questions from both sources together.
 
@@ -16,8 +16,8 @@ The data that explains this sits in two places. Berkeley Lab's queue data is a t
 
 An agent is a language model that can use tools, such as a database query or a search, and read their results before it answers. This one has two tools, one for each source.
 
-- **`query_queue`** runs SQL, the standard language for asking a database questions, on what I call the panel. The panel is a table with one row per PJM project, built from Berkeley Lab's data and stored in DuckDB, a database that runs on your computer. The agent is told to take every count, total and cost per kW from here, so these come from exact queries rather than from reading text. Cost per kW is a project's network upgrade cost divided by its size in kilowatts (a kilowatt, kW, is a thousandth of a megawatt, MW), so projects of different sizes can be compared.
-- **`search_studies`** finds the passages in PJM's study reports that are closest in meaning to a question. Each report is split into overlapping passages, which the code calls chunks, of up to 1,000 characters. Each passage is stored as an embedding, a list of numbers that captures its meaning, in Chroma, a database for embeddings that also runs on your computer. Handing passages found this way to a language model is called retrieval-augmented generation (RAG). The agent uses them to explain the numbers.
+- **`query_queue`** runs SQL, the standard language for asking a database questions, on what I call the panel. The panel is a table with one row per PJM project, built from Berkeley Lab's data and stored in DuckDB, a database that runs on your computer. The agent is told to take every count, total and cost per kW from here, so these come from exact queries rather than from reading text. Its queries can only read the panel, and one still running after 10 seconds is stopped ([why](docs/decisions.md#limits-on-the-agents-database-queries)). Cost per kW is a project's network upgrade cost divided by its size in kilowatts (a kilowatt, kW, is a thousandth of a megawatt, MW), so projects of different sizes can be compared.
+- **`search_studies`** finds the passages in PJM's study reports that are closest in meaning to a question. Each report is split into overlapping passages, which the code calls chunks, of up to 1,000 characters. Each passage is stored as an embedding, a list of numbers that captures its meaning, in Chroma, a database for embeddings that also runs on your computer. Handing passages found this way to a language model is called retrieval-augmented generation (RAG). The agent uses them to explain the numbers. It can search every report, or only the report of a project it names.
 
 One step links the two. For each report, a language model reads up to seven passages about its costs and size, and copies out the key figures, such as the totals in its cost summary. The code then works out the network upgrade cost per kW and writes it into the panel.
 
@@ -52,7 +52,7 @@ These figures come from runs on 30 November 2026 at the default settings.
 
 **Queue age** is the number of days a project spent in the queue: from the day it applied to the day it withdrew or began operating, or, if it is still in the queue, to 31 December 2025, the date Berkeley Lab's statuses describe. It is blank for 146 projects with a missing date, or an end date before the day they applied ([why](docs/decisions.md#queue-age-ends-when-a-project-leaves-the-queue)).
 
-**The study reports.** PJM groups applications into queue windows, with names such as AC2, AF1 and AG1. `make fetch` only looks for reports for projects that applied before 1 October 2020, when the AG2 window opened. I tried 21 projects from the AG2, AH1 and AH2 windows, and none has a report at either address `make fetch` uses. By default it takes the 25 active or withdrawn projects that applied most recently before that date. All 25 applied on 30 September 2020. So did 192 other active or withdrawn projects, which it leaves out because it takes the first 25 by queue ID. Of the 25, 14 are 5 MW or smaller. Their reports are 13 feasibility studies, PJM's first, rough estimate of what a connection needs; 6 system impact studies, the more detailed study that follows; and 6 that combine the two.
+**The study reports.** PJM groups applications into queue windows, with names such as AC2, AF1 and AG1. Each project has a queue ID, such as AG1-462, that starts with its window's name. `make fetch` only looks for reports for projects in the AG1 window or an earlier one. I tried 21 projects from the later AG2, AH1 and AH2 windows, and none has a report at either address `make fetch` uses. By default it works back from the active or withdrawn projects that applied most recently, skips any without a report, and stops once it has 25 ([why](docs/decisions.md#which-reports-make-fetch-downloads)). Berkeley Lab dates 22 of these 25 applications 30 September 2020, and the other three 1 October. In Berkeley Lab's data, 12 of the 25 are 5 MW or smaller. 195 other active or withdrawn projects also applied on 30 September. `make fetch` leaves them out because it takes projects that applied on the same day in order of queue ID. The 25 reports are 12 feasibility studies, PJM's first, rough estimate of what a connection needs; 7 system impact studies, the more detailed study that follows; and 6 that combine the two.
 
 **Costs.** The panel has no extracted costs yet, because embedding the reports and extracting their costs are paid steps I haven't run (see [Limitations](#limitations)). To show the calculation, here is one report read by hand. AC2-093 was a 675 MW solar project in North Carolina, now withdrawn. Its system impact study, from May 2018, estimates $280,825,093 of costs. Of that, $2,300,000 is for attachment facilities, the equipment where the plant meets the grid, and the other $278,525,093 is for network upgrades. Divided by its 675 MW, that is about $413 of network upgrades per kW.
 
@@ -73,7 +73,7 @@ make check                # shows what is set up so far, with no API call
 make data
 make panel
 make fetch
-make embed DRY_RUN=false      # an estimated $0.03 for the 25 default reports
+make embed DRY_RUN=false      # an estimated $0.04 for the 25 default reports
 make extract DRY_RUN=false
 ```
 
@@ -87,13 +87,15 @@ DRY_RUN=false python -m src.cli chat
 
 `make app` opens a chat page at http://127.0.0.1:8000. It listens only on your computer, and each browser tab keeps its own conversation. Press Ctrl+C in the terminal to stop it. It stops once any answer in progress has finished.
 
-**Adding a report.** To add another project's report, save it as `data/raw/pdfs/<queue ID>.pdf`, with the queue ID written exactly as in the panel. Then run `make embed` again, and `make extract` to read its costs. Both skip reports they have already done. For example, for AF1-236:
+**Adding a report.** To add other projects' reports, download them with `python -m src.fetch_pdfs --ids`, giving each queue ID exactly as in the panel. Then run `make embed` again, and `make extract` to read their costs. Both skip reports they have already done. For example, for AF1-236:
 
 ```
-curl -fo data/raw/pdfs/AF1-236.pdf https://www.pjm.com/pjmfiles/pub/planning/project-queues/impact_studies/af1236_imp.pdf
+python -m src.fetch_pdfs --ids AF1-236
 make embed DRY_RUN=false
 make extract DRY_RUN=false
 ```
+
+You can also save a report yourself, as `data/raw/pdfs/<queue ID>.pdf`, with the queue ID written exactly as in the panel.
 
 **PJM's live queue.** To build the panel from PJM's live queue instead of Berkeley Lab's data, put a free PJM Data Miner API key in `PJM_API_KEY` in `.env`, then run `python -m src.ingest_queue --source gridstatus`. I haven't tested this route.
 
@@ -101,7 +103,7 @@ make extract DRY_RUN=false
 
 Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed` and `make extract` say how much they would send and estimate its cost, and the agent gives a fixed reply. OpenAI charges by the token, a chunk of text a few characters long. The prices this project uses are in `src/config.py`.
 
-- **Embedding the 25 default reports** is estimated at $0.0272: 1,357,677 tokens at $0.02 per million. The dry run, which reads all 25 PDFs, took 11 minutes on my laptop.
+- **Embedding the 25 default reports** is estimated at $0.0396: 1,980,104 tokens at $0.02 per million. The dry run, which reads all 25 PDFs, took about 20 minutes on my laptop.
 - **Extraction and questions.** I haven't measured these yet. Extraction sends the model up to seven passages per report, never a whole PDF.
 - **Limits.** `make embed` and `make extract` handle at most 25 reports per run (`MAX_PDFS`) and skip any they have already done. The agent stops after 10 steps, at most five calls to the model, on any one question.
 
@@ -115,12 +117,11 @@ Nothing calls OpenAI until you set `DRY_RUN` to false. In a dry run, `make embed
 
 - **Study costs are preliminary estimates, not final bills.** They are the grid operator's estimates at the time of the study, and a later study can change them.
 - **PJM only.** The panel holds PJM's projects, and the reports are PJM's.
-- **`make fetch` only looks for reports of projects that applied before October 2020, and the default sample is narrow.** See [What the data holds now](#what-the-data-holds-now).
+- **`make fetch` only looks for reports of projects in the AG1 window or an earlier one, and the default sample is narrow.** See [What the data holds now](#what-the-data-holds-now).
 - **The paid steps haven't run yet.** Embedding the reports, extracting their costs, asking the agent questions and the evaluation all call OpenAI's paid models, and I haven't run any of them. The agent and the extraction use `gpt-6-luna` ([why](docs/decisions.md#the-models-gpt-6-luna-with-reasoning-off)), and no request has gone to it yet. So I haven't confirmed that OpenAI accepts the settings the code sends, or that the costs the code reports match OpenAI's bill. Nor have I measured how accurately the model extracts costs, how well the agent answers, or what either costs. The offline tests use a stand-in for OpenAI, so they check what the code sends, not what OpenAI does with it.
 - **The model can misread a report.** It can miss or misread a figure, and its output can vary between runs, so check any cost that matters against its report.
 - **My cost per kW is defined differently from Berkeley Lab's.** Berkeley Lab counts every cost except attachment facilities as network cost, divides by the plant's nameplate capacity (its rated maximum output) and converts to 2022 dollars. I use the report's own network upgrade total, or if it gives none, its total minus the cost of the physical connection. Either can leave out connection work that Berkeley Lab counts. I divide by the megawatts the study assessed, or by the panel's capacity if it gives none, and don't adjust for inflation.
-- **Two background findings in the agent's instructions don't match Berkeley Lab's PJM study.** One says cost is "the dominant driver" of withdrawal, where the study says high costs are "likely a key driver". The other says network upgrades are about 70% of recently withdrawn projects' costs, where the study's figure is 94%.
-- **Withdrawal risk is reasoning, not prediction.** The agent weighs a project's costs against research findings and describes the risk. It is told never to say a project will certainly withdraw. It isn't a statistical model trained on past withdrawals.
+- **Withdrawal risk is reasoning, not prediction.** The agent weighs a project's costs against four research findings, each with its source ([what it is told](docs/decisions.md#what-the-agent-is-told-about-withdrawals)), and describes the risk. It is told never to say a project will certainly withdraw. It isn't a statistical model trained on past withdrawals.
 
 ## Project layout
 
@@ -159,8 +160,8 @@ Python 3.11 to 3.14, LangChain and LangGraph for the agent, and OpenAI's models:
 Research and other sources:
 
 - Gorman and others (2025), "Grid connection barriers to renewable energy deployment in the United States", *Joule* 9(2), [doi:10.1016/j.joule.2024.11.008](https://doi.org/10.1016/j.joule.2024.11.008).
-- Berkeley Lab (2023), "Interconnection Cost Analysis in the PJM Territory", [summary](https://emp.lbl.gov/publications/interconnection-cost-analysis-pjm) and [brief](https://eta-publications.lbl.gov/sites/default/files/berkeley_lab_2023.1.12-_pjm_interconnection_costs.pdf): the costs of withdrawn PJM projects, how it defines each cost, and the time it took to read costs by hand.
-- FERC Order No. 2023, Federal Register, 6 September 2023, [official text](https://www.govinfo.gov/content/pkg/FR-2023-09-06/html/2023-16628.htm): how a withdrawal affects the projects behind it (paragraph 47).
+- Berkeley Lab (2023), "Interconnection Cost Analysis in the PJM Territory", [summary](https://emp.lbl.gov/publications/interconnection-cost-analysis-pjm) and [brief](https://eta-publications.lbl.gov/sites/default/files/berkeley_lab_2023.1.12-_pjm_interconnection_costs.pdf): the costs of PJM projects by status, how it defines each cost, and the time it took to read costs by hand.
+- FERC Order No. 2023, Federal Register, 6 September 2023, [official text](https://www.govinfo.gov/content/pkg/FR-2023-09-06/html/2023-16628.htm): how a withdrawal affects the projects behind it (paragraphs 47 and 49), and how shifted costs can lead to further withdrawals (paragraphs 793, 798 and 799).
 - [PJM's home page](https://www.pjm.com/): it serves 13 states and the District of Columbia.
 - OpenAI's [pricing](https://developers.openai.com/api/docs/pricing), [deprecations](https://developers.openai.com/api/docs/deprecations) and [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) pages: the model prices and cache rates in `src/config.py`, and the models OpenAI is retiring.
 

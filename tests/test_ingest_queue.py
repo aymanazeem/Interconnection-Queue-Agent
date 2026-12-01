@@ -1,5 +1,6 @@
 import shutil
 import sys
+import threading
 from datetime import date, datetime
 
 import duckdb
@@ -88,6 +89,7 @@ def test_panel_queries_cannot_read_local_files(panel, tmp_path) -> None:
         f"SELECT * FROM read_csv('{secret}')",
         # a quoted path with a known extension is read as a file.
         f"SELECT * FROM '{table}'",
+        f"WITH leaked AS (SELECT * FROM read_text('{secret}')) SELECT * FROM leaked",
     ):
         with pytest.raises(duckdb.PermissionException):
             query_projects(sql)
@@ -266,6 +268,88 @@ def test_query_projects_rejects_a_non_select() -> None:
 def test_query_projects_rejects_stacked_statements() -> None:
     with pytest.raises(ValueError):
         query_projects("SELECT 1; DROP TABLE projects")
+
+
+def test_query_projects_accepts_a_with_clause_but_still_cannot_write(panel) -> None:
+    rows = query_projects(
+        "WITH solar AS (SELECT * FROM projects WHERE fuel_type = 'solar') "
+        "SELECT count(*) AS n FROM solar"
+    )
+    assert rows[0]["n"] > 0
+    before = query_projects("SELECT count(*) AS n FROM projects")[0]["n"]
+    with pytest.raises(duckdb.Error, match="read-only"):
+        query_projects("WITH gone AS (SELECT queue_id FROM projects) DELETE FROM projects")
+    assert query_projects("SELECT count(*) AS n FROM projects")[0]["n"] == before
+
+
+def test_a_query_that_runs_too_long_is_stopped_with_a_plain_message(panel, monkeypatch) -> None:
+    monkeypatch.setattr("src.ingest_queue.QUERY_TIMEOUT_SECONDS", 0.2)
+    runaway = "SELECT sum(a.range * b.range) AS s FROM range(100000) a, range(100000) b"
+    with pytest.raises(ValueError, match="ran for more than 0.2 seconds and was stopped"):
+        query_projects(runaway)
+    assert query_projects("SELECT count(*) AS n FROM projects")[0]["n"] == 15
+
+
+def test_a_query_stopped_while_its_rows_are_read_gets_the_same_message(panel, monkeypatch) -> None:
+    monkeypatch.setattr("src.ingest_queue.QUERY_TIMEOUT_SECONDS", 0.2)
+    # a join with no condition streams its rows back, so the stop lands while they are read.
+    runaway = "SELECT a.range AS x, b.range AS y FROM range(100000) a, range(100000) b"
+    with pytest.raises(ValueError, match="was stopped"):
+        query_projects(runaway)
+
+
+def test_a_stop_duckdb_reports_as_another_error_gets_the_same_message(panel, monkeypatch) -> None:
+    # a stop that lands while rows are read sometimes comes back as an invalid input error, but
+    # not every time, so a stand-in for the connection always does that.
+    monkeypatch.setattr("src.ingest_queue.QUERY_TIMEOUT_SECONDS", 0.05)
+
+    class StoppedWhileReading:
+        description = [("x",)]
+
+        def __init__(self) -> None:
+            self.interrupted = threading.Event()
+
+        def execute(self, sql: str) -> "StoppedWhileReading":
+            return self
+
+        def fetchmany(self, size: int | None = None) -> list:
+            self.interrupted.wait(timeout=5)
+            raise duckdb.InvalidInputException(
+                "Attempting to execute an unsuccessful or closed pending query result"
+            )
+
+        fetchall = fetchmany
+
+        def interrupt(self) -> None:
+            self.interrupted.set()
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(duckdb, "connect", lambda *args, **kwargs: StoppedWhileReading())
+    for max_rows in (None, 51):
+        with pytest.raises(ValueError, match="was stopped"):
+            query_projects("SELECT 1 AS x", max_rows=max_rows)
+
+
+def test_a_row_cap_stops_reading_a_huge_result_early(panel, monkeypatch) -> None:
+    monkeypatch.setattr("src.ingest_queue.QUERY_TIMEOUT_SECONDS", 5.0)
+    huge = "SELECT a.queue_id, b.range FROM projects a, range(1000000000) b"
+    assert len(query_projects(huge, max_rows=51)) == 51
+
+
+def test_a_query_with_two_columns_of_the_same_name_is_refused(panel) -> None:
+    # each row becomes a dict, so one of the two would be lost.
+    with pytest.raises(ValueError, match="more than one column named queue_id"):
+        query_projects(
+            "SELECT a.queue_id, b.queue_id FROM projects a JOIN projects b ON a.state = b.state"
+        )
+
+
+def test_query_projects_rejects_words_that_only_start_like_select_or_with() -> None:
+    for sql in ("selection FROM projects", "WITHOUT ROWID", "withdrawn_date FROM projects"):
+        with pytest.raises(ValueError, match="only select statements"):
+            query_projects(sql)
 
 
 def test_unparseable_date_becomes_null(panel) -> None:

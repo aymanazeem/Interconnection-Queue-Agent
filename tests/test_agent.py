@@ -1,6 +1,9 @@
+import re
+
 import duckdb
 import pytest
 from langchain_core.documents import Document
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -15,9 +18,10 @@ from src.agent import (
     ask,
     build_agent,
 )
-from src.config import settings
+from src.config import MAX_QUERY_ROWS, settings
+from src.ingest_pdfs import open_store
 from src.ingest_queue import CREATE_PROJECTS_TABLE, FUEL_MAP, STATUS_MAP
-from src.tools import GROUNDING_FINDINGS, MAX_QUERY_ROWS, query_queue, search_studies
+from src.tools import GROUNDING_FINDINGS, query_queue, search_studies
 from tests.openai_stub import StubOpenAI
 
 
@@ -127,7 +131,7 @@ def _use_looping_model(monkeypatch) -> None:
     monkeypatch.setattr(settings, "dry_run", False)
     monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
     monkeypatch.setattr("src.agent.ChatOpenAI", lambda **kwargs: LoopingFakeChatModel())
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: [{"n": 1}])
+    monkeypatch.setattr("src.tools.query_projects", lambda sql, max_rows=None: [{"n": 1}])
 
 
 def test_a_question_that_hits_the_step_limit_gets_a_plain_reply(monkeypatch) -> None:
@@ -154,7 +158,7 @@ def test_a_chat_carries_on_after_a_tool_fails(monkeypatch) -> None:
         raise RuntimeError("the embedding call was refused")
 
     monkeypatch.setattr("src.tools.get_retriever", refuse)
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: [{"n": 1}])
+    monkeypatch.setattr("src.tools.query_projects", lambda sql, max_rows=None: [{"n": 1}])
     conversation = Conversation()
     with pytest.raises(RuntimeError, match="refused"):
         conversation.ask("why is the upgrade cost so high")
@@ -189,7 +193,7 @@ def test_a_queue_style_question_routes_to_query_queue(monkeypatch) -> None:
 
     seen = {}
 
-    def fake_query_projects(sql: str) -> list[dict]:
+    def fake_query_projects(sql: str, max_rows: int | None = None) -> list[dict]:
         seen["sql"] = sql
         return [{"queue_id": "ac2115", "cost_per_kw": 90.0}]
 
@@ -314,18 +318,26 @@ def test_query_queue_surfaces_the_read_only_guard_refusal() -> None:
     assert "failed" in result.lower()
 
 
-def test_query_queue_caps_the_rows_it_returns(monkeypatch) -> None:
+def test_query_queue_caps_the_rows_it_reads_and_returns(monkeypatch) -> None:
     many = [{"queue_id": f"id{index}"} for index in range(MAX_QUERY_ROWS * 3)]
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: many)
+    asked = {}
+
+    def fake_query_projects(sql: str, max_rows: int | None = None) -> list[dict]:
+        asked["max_rows"] = max_rows
+        return many[:max_rows]
+
+    monkeypatch.setattr("src.tools.query_projects", fake_query_projects)
     result = query_queue.invoke({"sql": "SELECT queue_id FROM projects"})
+    # one row past the cap is read, so the tool can say there were more.
+    assert asked["max_rows"] == MAX_QUERY_ROWS + 1
     lines = result.splitlines()
     # capped rows plus one truncation notice line.
     assert len(lines) == MAX_QUERY_ROWS + 1
-    assert f"of {len(many)} rows" in result
+    assert f"more than {MAX_QUERY_ROWS}" in lines[-1]
 
 
 def test_query_queue_reports_when_no_rows_match(monkeypatch) -> None:
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: [])
+    monkeypatch.setattr("src.tools.query_projects", lambda sql, max_rows=None: [])
     result = query_queue.invoke({"sql": "SELECT * FROM projects WHERE false"})
     assert "no rows" in result.lower()
 
@@ -348,15 +360,51 @@ def test_search_studies_reports_when_nothing_matches(monkeypatch) -> None:
     assert "no study passages" in result.lower()
 
 
+def test_search_studies_with_a_queue_id_reads_only_that_projects_report(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    store = open_store(DeterministicFakeEmbedding(size=16))
+    store.add_documents(
+        [
+            Document(page_content=f"passage {n} of the {queue_id} study, network upgrades.",
+                     metadata={"queue_id": queue_id, "source": f"{queue_id}.pdf"})
+            for queue_id in ("AC2-093", "AF1-236")
+            for n in range(3)
+        ]
+    )
+    monkeypatch.setattr("src.ingest_pdfs.get_querying_store", lambda: store)
+
+    result = search_studies.invoke({"query": "network upgrades", "queue_id": "AF1-236"})
+    assert result.count("[queue_id AF1-236") == 3
+    assert "AC2-093" not in result
+    padded = search_studies.invoke({"query": "network upgrades", "queue_id": " AF1-236 "})
+    assert padded.count("[queue_id AF1-236") == 3
+    both = search_studies.invoke({"query": "network upgrades"})
+    assert "AC2-093" in both and "AF1-236" in both
+    missing = search_studies.invoke({"query": "network upgrades", "queue_id": "ZZ9-999"})
+    assert "no study passages for queue_id ZZ9-999" in missing
+    assert "query_queue" in missing
+
+
 def test_grounding_findings_are_framed_as_general_research() -> None:
     lowered = GROUNDING_FINDINGS.lower()
     assert "13 percent" in lowered
     assert "75 percent" in lowered
-    assert "70 percent" in lowered
+    assert "94 percent" in lowered
     # framed as background so the model does not read them as facts about a queried project.
     assert "background" in lowered or "general" in lowered
-    # the headline shares are capacity weighted, stated so the agent does not read them as counts.
+    # the headline shares are capacity weighted and national, stated so the agent does not read
+    # them as counts or as PJM figures.
     assert "capacity" in lowered
+    assert "not pjm figures" in lowered
+    # the panel's cost is network upgrades only, so the findings say which research figure matches.
+    assert "closest to cost_per_kw" in lowered
+    # each finding ends by naming its publisher, so the agent can cite it.
+    findings = GROUNDING_FINDINGS.split("\n- ")[1:]
+    assert len(findings) == 4
+    for finding in findings:
+        assert re.search(r"\((Berkeley Lab|FERC)[^()]*\)\.?$", " ".join(finding.split()))
 
 
 def test_system_prompt_carries_the_findings_and_the_withdrawal_caveats() -> None:
@@ -365,9 +413,13 @@ def test_system_prompt_carries_the_findings_and_the_withdrawal_caveats() -> None
     assert "query_queue" in lowered and "search_studies" in lowered
     # the two hard rules from the caveats, never certainty and preliminary costs.
     assert "certainty" in lowered
-    assert "preliminary" in lowered or "upper bound" in lowered
+    assert "preliminary" in lowered
     # comparing a count based share to a capacity share needs the basis called out.
     assert "counting projects" in lowered or "capacity share" in lowered
+    # the research costs and cost_per_kw differ in their dollars and in the megawatts they divide by.
+    assert "2022 dollars per kw of each plant's nameplate capacity" in lowered
+    assert "megawatts the study assessed" in lowered
+    assert "or of capacity_mw when the study gives none" in lowered
 
 
 def test_the_agent_asks_with_reasoning_off_and_both_tools_on_chat_completions(monkeypatch) -> None:

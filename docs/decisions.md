@@ -75,7 +75,7 @@ The model names and prices live in `src/config.py`.
 
 ## The agent's database queries can't reach files
 
-**Decision.** The agent writes its own SQL. `query_queue` only runs a single statement that starts with `SELECT`, on a read-only connection to the panel, with DuckDB's external access switched off (`enable_external_access = false`).
+**Decision.** The agent writes its own SQL. `query_queue` only runs a single statement that starts with `SELECT` or `WITH`, on a read-only connection to the panel, with DuckDB's external access switched off (`enable_external_access = false`).
 
 **Why.**
 - Text in a study report could steer the agent. This is called prompt injection.
@@ -88,13 +88,81 @@ The model names and prices live in `src/config.py`.
 - **Keeping the key somewhere other than `.env`.** That protects the key, but not other files.
 
 **Evidence.**
-- Tests check that `read_text`, `read_csv` and a quoted file path are refused.
-- On 30 November 2026 I also tried `read_blob`, `read_csv_auto`, `sniff_csv`, the JSON and Parquet readers, `glob`, a file read wrapped in `query()`, and a web address through the agent's query function. DuckDB refused each one. `INSTALL` was refused because it isn't a `SELECT`.
+- Tests check that `read_text`, `read_csv`, a quoted file path and a file read inside a `WITH` are refused.
+- On 30 November 2026 I also tried `read_blob`, `read_csv_auto`, `sniff_csv`, the JSON and Parquet readers, `glob`, a file read wrapped in `query()`, and a web address through the agent's query function, each on its own and inside a `WITH`. DuckDB refused each one. `INSTALL` was refused because it doesn't start with `SELECT` or `WITH`.
 - The evaluation's own queries work within these limits.
 
-**Trade-offs.**
-- The agent can't read any outside file, even a harmless one. It never needs to.
-- The check also refuses a query that starts with `WITH`, a common way to write a query in steps.
+**Trade-off.** The agent can't read any outside file, even a harmless one. It never needs to.
+
+## Limits on the agent's database queries
+
+**Decision.** The agent's SQL must be a single query that starts with `SELECT`, or with `WITH`, which names a sub-query for the main `SELECT` to use. A query still running after 10 seconds is stopped, and the agent is told to simplify it. The tool reads at most 51 rows of a result: it shows the agent the first 50 and says if there are more. It refuses a result with two columns of the same name, because each row reaches the agent as a set of named values, so one of the two would be lost.
+
+**Why.**
+- **`WITH` is a common way to write a query in steps**, for example picking out a group of projects before ranking them.
+- **It is safe to allow.** The connection is read-only, so a `WITH` that tries to change the table fails, and external access stays off, so it can't read a file either. It also adds nothing new, since a query that starts with `SELECT` could already contain one, as in `SELECT * FROM (WITH …)`.
+- **One bad join could hang the agent.** A join pairs the rows of one table with the rows of another. Without a condition saying which rows belong together, it pairs every row with every other. The panel has 7,666 rows, so joining it to itself twice that way makes about 450 billion combinations.
+
+**Alternatives.**
+- **Relying on the agent's step limit.** It counts the agent's steps, not time, so it can't stop one slow query.
+- **Limiting memory, or the number of rows, instead of time.** Neither stops a slow query that returns few rows, such as a count over a join like the one above. The row limit is still worth having beside the time limit: without it, a query returning millions of rows would load them all, only for the tool to show 50.
+
+**Evidence.**
+- Tests check that a `WITH` query runs, that a `WITH` that tries to delete rows fails and leaves the table unchanged, and that a deliberately slow join is stopped with a plain message.
+- DuckDB hands back a large result a batch at a time, so the stop can land while the rows are being read. DuckDB then sometimes reports it as a different error. Tests check that both get the same plain message.
+- Further tests check that a query that would return billions of rows reads only the first 51, that a result with two columns of the same name is refused, and that words which only begin like `SELECT` or `WITH`, such as `selection` and `WITHOUT`, are refused.
+- On my laptop, typical queries on the panel, including a `WITH`, a join and a join of the panel to itself, each took under 50 milliseconds, opening the connection included.
+
+**Trade-off.** A heavy but legitimate query on a much larger panel could hit the limit. It is one setting, `QUERY_TIMEOUT_SECONDS` in `src/config.py`, next to the row limit, `MAX_QUERY_ROWS`.
+
+## Searching one project's report
+
+**Decision.** The agent's study search, `search_studies`, takes an optional `queue_id`, the project's ID in the queue. With one, it searches only that project's report. Without one, it searches every report.
+
+**Why.** A search across every report returns the eight passages closest to the question, from whichever reports match best. A question about one project's upgrades can come back with other projects' passages and none of its own.
+
+**Alternatives.**
+- **Searching every report and dropping other projects' passages.** If none of the eight closest passages came from that project, nothing would be left.
+- **A separate tool for one report.** It would run the same search, with one more tool for the agent to choose between.
+
+**Evidence.** A test builds a small store of passages from two projects. It checks that a search with a `queue_id` returns only that project's passages, that a search without one returns both, and that an unknown `queue_id` gets a plain message.
+
+**Trade-off.** The `queue_id` must match exactly, apart from spaces around it, so a mistyped one finds nothing. The tool then says so and suggests checking the ID with `query_queue`.
+
+**Uncertain.** The tests use a stand-in for the model. Nothing yet checks whether the real model passes a `queue_id` when a question is about one project: the evaluation only checks that it searches the reports.
+
+## What the agent is told about withdrawals
+
+**Decision.** The agent's instructions carry four research findings, each with its source, as background for judging a project's risk of withdrawing:
+- Across the United States, about 13% of the generation and storage capacity that asked to connect between 2000 and 2020 was running by the end of 2025, and about 75% had withdrawn.
+- In PJM, projects that withdrew had the highest estimated costs. For projects whose latest study came out in 2020 to 2022, network upgrades averaged $563 per kW for withdrawn projects, $227 for projects still being studied and $71 for projects that had finished their studies, in 2022 dollars. For withdrawn projects, that was 94% of their average total cost. Berkeley Lab judges their high costs "likely a key driver" of the withdrawals.
+- A few very expensive projects pull those averages up. Half the withdrawn projects in those years had a total cost below $244 per kW, against $85 for projects still being studied and $30 for those that had finished.
+- When a project withdraws, projects studied with it or behind it in the queue may need new studies, which can delay them and raise their costs, and the cost of network upgrades it shared with them can shift onto them. FERC finds that this can lead to further, cascading withdrawals.
+
+The instructions also say that a quoted study cost is a preliminary estimate, which a later study can change.
+
+**Why.**
+- **The agent should reason from published evidence and cite it.** Each finding keeps its source's scope: national or PJM only, capacity or project counts, the years it covers, and whether a cost is an average or a median.
+- **The panel's cost is network upgrades only.** So the agent gets Berkeley Lab's network upgrade averages to compare `cost_per_kw` with, not total costs.
+- **Averages alone mislead.** Costs are so uneven that the averages sit well above the typical project. The medians, which the brief gives for total cost in these years, show where the middle project sits.
+- **The dollars and the megawatts differ.** Berkeley Lab's figures are in 2022 dollars per kW of nameplate capacity, the plant's rated maximum output. `cost_per_kw` is likely in the dollars of its study's year, as Berkeley Lab assumes for PJM's studies (page 4), and is per kW of the megawatts the study assessed, or of the panel's capacity if the study gives none. The two sizes can differ: AG1-462 has a capacity of 255 MW in the panel, but [its report](https://www.pjm.com/pjmfiles/pub/planning/project-queues/feas_docs/ag1462_fea.pdf) studied 300 MW of output, of which PJM counts 180 MW as capacity. The agent is told this, and to treat a comparison between them as a rough guide.
+
+**Alternatives.**
+- **No findings at all.** The agent would judge risk from a project's own numbers with nothing to compare them with, or from what it learned in training, which it can't cite.
+- **A tool for searching the research itself.** That would need a third tool and a library of papers, for four findings that rarely change.
+- **Telling the agent to treat a quoted cost as an upper bound**, on the idea that a withdrawn project rarely pays it in full. I found no source for this, and FERC notes that new studies can significantly raise the costs a project is assigned (paragraph 49).
+
+**Evidence.** I checked each finding against its source on 30 November 2026:
+- [Queued Up: 2026 Edition](https://emp.lbl.gov/publications/queued-2026-edition-characteristics) (Berkeley Lab) for the 13% and 75%.
+- [Interconnection Cost Analysis in the PJM Territory](https://emp.lbl.gov/publications/interconnection-cost-analysis-pjm) (Seel and others, Berkeley Lab, January 2023) for the PJM averages, medians and the 94% share, from its summary, section 3.2 and footnote 1. The brief dates each project by its latest study.
+- [FERC Order No. 2023](https://www.govinfo.gov/content/pkg/FR-2023-09-06/html/2023-16628.htm): paragraphs 47 and 49 for the delays and costs that a withdrawal passes to other projects, 798 for the network upgrade costs it shared with projects in the same cluster, the group studied together, and 793 and 799 for cascading withdrawals.
+
+Tests check that each finding ends with its source, and that the findings keep the 94% share, the note that the national shares are not PJM figures, and which research figure is closest to `cost_per_kw`.
+
+**Uncertain.**
+- **Ageing figures.** The PJM brief covers studies up to 2022. It notes that FERC had just approved PJM's reform of its queue, which studies projects in clusters and aims at greater cost certainty, so newer projects may differ.
+- **Close, not identical, costs.** Berkeley Lab counts every cost in a PJM study except the attachment facilities as network cost, and divides by nameplate capacity. `cost_per_kw` uses the study's own network upgrade total, or the total less the physical interconnection cost, and divides by the megawatts the study assessed, or by the panel's capacity if the study gives none. A physical interconnection cost can hold more than the attachment facilities: AF1-236's report also puts two substation breakers there. So the two can differ for the same study (see the README's [limitations](../README.md#limitations)).
+- **How the agent uses them.** Only the evaluation measures whether the agent weighs the findings sensibly rather than just quoting them, and I haven't run it yet.
 
 ## Rebuilding the panel keeps the extracted costs
 
@@ -147,6 +215,36 @@ The model names and prices live in `src/config.py`.
 **Evidence.** In the pinned spreadsheet, Berkeley Lab labels 138 PJM projects coal, 77 nuclear, 53 oil and 24 diesel, and 324 other. A test checks that these four labels get their own types, and that a hybrid such as wind with batteries, and Berkeley Lab's other, stay `other`. Another checks that the query tool's description lists every fuel type.
 
 **Trade-off.** The 15 other hybrids stay in `other`, so a question about, say, wind with batteries can't be answered from `fuel_type`.
+
+## Which reports `make fetch` downloads
+
+**Decision.** `make fetch` looks for reports for active and withdrawn projects in PJM's AG1 queue window or an earlier one (`pdf_last_window` in `src/config.py`). It takes the most recent applications first, with ties broken by queue ID. It moves past any project that has no report at either of the two addresses it tries, and stops once it has 25 reports (`MAX_PDFS`) or has tried 50 projects (two for each report it wants, `pdf_candidates_per_report`). An address has no report when PJM answers 404 or 410 (not found, or gone). If PJM's site can't be reached, or answers with a redirect or any other error, such as a refusal or a server error, the fetch stops at once and exits with an error. `python -m src.fetch_pdfs --ids` fetches named projects' reports instead.
+
+**Why.**
+- **The later windows' reports aren't at these addresses.** None of the 21 projects I tried from the AG2, AH1 and AH2 windows has a report at either one.
+- **A queue ID names its window, and a date doesn't.** Berkeley Lab dates 10 AG1 projects 1 or 2 October 2020, after the window's other applications. Six of them are active or withdrawn, and three of those have reports: AG1-462, AG1-470 and AG1-483.
+- **Some projects have no report,** such as AG1-392A, AG1-392B and AG1-392C, which come first. Moving past them keeps the sample at 25.
+- **Only "not found" means there is no report.** A refusal, a request to slow down or a server error says nothing about whether a report exists. Counting one as no report would quietly drop projects from the sample.
+- **Limits on the search.** 4,356 projects qualify. If PJM's site is down, every request fails. If each one waited out its 60-second timeout, with two retries, trying 50 projects would take about 5 hours, so the fetch stops at the first failure. If PJM moved its reports, every project would seem to have none, so the fetch also stops after 50 projects.
+
+**Alternatives.**
+- **A cutoff by request date,** such as before 1 October 2020. It leaves out the AG1 projects that Berkeley Lab dates in October.
+- **Trying exactly 25 projects.** Each one without a report would leave the sample a report short.
+- **A hand-picked list.** It could give a more varied sample (see [future work](future_work.md)), but someone would have to choose it and keep it in step with the data.
+
+**Evidence.**
+- On 30 November 2026, `make fetch` tried 28 projects. AG1-392A, AG1-392B and AG1-392C had no report, and it took the next 25. PJM answered 404, without redirecting, at both addresses for each of the three.
+- Tests check that the selection keeps to the windows up to AG1 whatever the dates, takes projects that applied on the same day in order of queue ID, and reads both forms of queue ID, such as AG1-462 and T179, including those that end in a letter.
+- Tests check that the fetch moves past projects without a report until it has enough, counts reports already on disk, stops at its limit of projects, and fetches named projects once each, reporting any queue ID the panel doesn't hold.
+- Against a stand-in for PJM's site, tests check that the fetch:
+  - treats a 404, a 410 or a web page sent in place of a PDF as no report;
+  - stops, naming the error, at a refusal, a request to slow down, a redirect or a server error, or when the site can't be reached;
+  - leaves nothing that a later run would skip when a download is interrupted.
+
+**Trade-offs.**
+- The sample is still narrow: 22 of the 25 applied on the same day, and 12 are 5 MW or smaller.
+- If PJM publishes later windows' reports at these addresses, `pdf_last_window` has to be moved on by hand.
+- A passing error, such as a request to slow down, stops the fetch too. Running it again carries on, skipping the reports already downloaded.
 
 ## The chat page
 

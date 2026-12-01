@@ -9,18 +9,20 @@ committed sample so the tests run with no network.
 
 The panel is the only thing the agent's structured tool needs from this stage.
 That tool imports query_projects from here, which is why the query path is read
-only, cannot reach local files, and refuses anything that is not a single select.
+only, cannot reach local files, refuses anything that is not a single select, and
+stops a query that runs too long.
 """
 
 import argparse
 import re
+import threading
 from datetime import date
 from pathlib import Path
 
 import duckdb
 import pandas as pd
 
-from src.config import settings
+from src.config import QUERY_TIMEOUT_SECONDS, settings
 from src.fetch_queue import workbook_is_verified
 
 # the LBNL data sits on this sheet. the sheet opens with a banner row, so the real
@@ -328,16 +330,24 @@ def build_panel(source: str, file: Path | None) -> None:
 
 
 def _reject_if_not_select(sql: str) -> None:
-    """Read only guard, the agent passes SQL so we reject anything that is not a single select."""
+    """Read only guard, the agent passes SQL so we reject anything that is not a single select.
+
+    A WITH clause may come first. The connection is read only too, so a WITH that tried to write
+    would still fail.
+    """
     statement = sql.strip().rstrip(";").strip()
     if ";" in statement:
         raise ValueError("only a single statement is allowed, remove the extra semicolon")
-    if not statement.lower().startswith("select"):
-        raise ValueError("only select statements are allowed")
+    if not re.match(r"(select|with)\b", statement, re.IGNORECASE):
+        raise ValueError("only select statements are allowed, optionally starting with a WITH clause")
 
 
-def query_projects(sql: str) -> list[dict]:
-    """Run a read only SQL query against the projects table and return rows as dicts."""
+def query_projects(sql: str, max_rows: int | None = None) -> list[dict]:
+    """Run a read only SQL query against the projects table and return rows as dicts.
+
+    With max_rows, it stops reading after that many rows, so a query that would return millions
+    of rows never loads them all.
+    """
     _reject_if_not_select(sql)
     if not settings.queue_db_path.exists():
         raise FileNotFoundError(
@@ -348,11 +358,39 @@ def query_projects(sql: str) -> list[dict]:
     connection = duckdb.connect(
         str(settings.queue_db_path), read_only=True, config={"enable_external_access": False}
     )
+    # an interrupt that lands while rows are being read surfaces as another DuckDB error, so the
+    # timer records that it fired.
+    stopped = threading.Event()
+
+    def stop() -> None:
+        stopped.set()
+        connection.interrupt()
+
+    timer = threading.Timer(QUERY_TIMEOUT_SECONDS, stop)
+    timer.start()
     try:
         cursor = connection.execute(sql)
         columns = [column[0] for column in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+        # each row becomes a dict, so a repeated column name would silently drop a column.
+        repeated = sorted({column for column in columns if columns.count(column) > 1})
+        if repeated:
+            raise ValueError(
+                f"the query returns more than one column named {', '.join(repeated)}, "
+                "give each its own name with AS"
+            )
+        rows = cursor.fetchall() if max_rows is None else cursor.fetchmany(max_rows)
+        return [dict(zip(columns, row)) for row in rows]
+    except duckdb.Error as error:
+        if not stopped.is_set():
+            raise
+        raise ValueError(
+            f"the query ran for more than {QUERY_TIMEOUT_SECONDS:g} seconds and was stopped, "
+            "simplify it, for example by removing a join"
+        ) from error
     finally:
+        timer.cancel()
+        # a timer already firing must finish its interrupt before the connection closes.
+        timer.join()
         connection.close()
 
 
