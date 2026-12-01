@@ -177,7 +177,7 @@ Tests check that each finding ends with its source, and that the findings keep t
 
 **Evidence.** A test rebuilds the panel after extracting three projects and checks that their costs come back unchanged, whether the study gives its megawatts, omits them or gives zero.
 
-**Trade-off.** The ratio is written twice, once in Python and once in SQL. That test keeps the two in step.
+**Trade-off.** The ratio is written twice, once in Python and once in SQL, and `--validate` repeats its choice of megawatts in SQL. Tests keep all three in step.
 
 ## Queue age ends when a project leaves the queue
 
@@ -245,6 +245,33 @@ Tests check that each finding ends with its source, and that the findings keep t
 - The sample is still narrow: 22 of the 25 applied on the same day, and 12 are 5 MW or smaller.
 - If PJM publishes later windows' reports at these addresses, `pdf_last_window` has to be moved on by hand.
 - A passing error, such as a request to slow down, stops the fetch too. Running it again carries on, skipping the reports already downloaded.
+
+## Checking the extracted costs against Berkeley Lab's
+
+**Decision.** `python -m src.extract --validate` sets each extracted cost per kW beside the one in Berkeley Lab's PJM cost data, which its researchers read by hand from PJM's studies of 1,127 projects. For each project in both, it prints the two costs, the difference (the extracted cost minus Berkeley Lab's), the megawatts each was divided by, and the study Berkeley Lab read. Like the Queued Up spreadsheet, the file is pinned by its address and SHA-256 checksum in `src/config.py` (`lbnl_costs_url` and `lbnl_costs_sha256`). It is downloaded into `data/raw/costs/` the first time it's needed. The command calls no model.
+
+**Why.**
+- **An independent check on more projects.** The file covers 13 of the 25 default projects, and AF1-236. I read three reports by hand.
+- **The same studies.** For all 14, the report `make fetch` or `--ids` downloads is the study Berkeley Lab read: the same type and the same month. So a gap comes from the definitions or from a misread, not from comparing different studies.
+- **The megawatts matter as much as the dollars.** AF1-236's report gives 1,210 MW of output, of which PJM counts 459.8 MW as capacity, and Berkeley Lab divides by the 1,210. Divided by 459.8 MW, the same cost would be $1,029.86 per kW. Showing the megawatts each side used makes a gap like this easy to trace.
+
+**Alternatives.**
+- **Only the three projects I read by hand** (AC2-093, AF1-236 and AF2-353). That check stays, but three projects that I chose say little about the rest.
+- **Converting both costs to one definition first,** for example mine to 2022 dollars. It would hide where the two differ. And Berkeley Lab says only that it converts with a GDP deflator, an index of prices across the economy, not what factor it applies to each study, so my conversion could differ from its own. Settling the definition is [future work](future_work.md).
+- **The Queued Up spreadsheet.** It holds no costs.
+- **Committing the file.** It states no open licence, so, like PJM's reports, it is downloaded for local use and kept out of Git.
+
+**Evidence.**
+- On 1 December 2026 I ran `--validate` on a copy of the panel holding only the cost I read by hand from AF1-236's report. It downloaded the file, matched its checksum, and printed $391.35 per kW beside Berkeley Lab's $418.46, a difference of −$27.11, both divided by 1,210 MW.
+- I set the first page of each of the 14 reports beside the study type and date Berkeley Lab gives. Seven of the default projects' reports are system impact studies, and six combine a feasibility study with a system impact study, which Berkeley Lab lists as system impact. AF1-236's is a system impact study.
+- Berkeley Lab's figures come back to the reports' own. For AF1-236, its $418.46 is the report's $473,529,878 of network upgrades plus $2,400,000 for two substation breakers, which the report counts as part of the physical connection, divided by 1,210 MW and raised by 6.4% to 2022 dollars. So of the gap of $27.11 per kW, $1.98 is the breakers and $25.13 the conversion. For the 2021 studies I checked, the rise is 2.1%.
+- For four default projects, AG1-330, AG1-335, AG1-336 and AG1-337, the report's cost summary gives "Total System Network Upgrade Costs $0" and lists the substation and line work as part of the physical connection. Berkeley Lab counts most of that work as network cost: $405.43, $928.25, $1,638.58 and $575.47 per kW. So for these, a correct extraction will show all of Berkeley Lab's figure as the gap.
+- Tests check that only projects in both are compared, that the megawatts shown follow the same rule as the cost, that the file's own sheet and column names are read, and that nothing is downloaded when there are no extracted costs. They also check that a failed download, or a file with another checksum, is reported rather than used, and that running it without a panel says to build one.
+
+**Trade-offs.**
+- A gap isn't by itself a mistake, because the definitions differ. The output says so.
+- The file only covers projects that applied by 31 March 2021, with studies up to September 2022, so it can't check later projects.
+- If Berkeley Lab replaces the file, the address and checksum have to be updated by hand.
 
 ## The chat page
 

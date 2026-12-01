@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import duckdb
+import httpx
 import pandas as pd
 import tiktoken
 from langchain_chroma import Chroma
@@ -31,13 +32,9 @@ from src.config import (
     token_cost,
     usage_cost,
 )
+from src.fetch_queue import REQUEST_TIMEOUT_SECONDS, fetch_lbnl_costs
 from src.ingest_pdfs import existing_queue_ids, open_store
-from src.ingest_queue import (
-    CREATE_STUDY_EXTRACTS_TABLE,
-    LBNL_HEADER_ROW,
-    LBNL_SHEET,
-    query_projects,
-)
+from src.ingest_queue import CREATE_STUDY_EXTRACTS_TABLE, query_projects
 
 # a fixed vocabulary query, not a per project question, so retrieval stays cheap and consistent.
 RETRIEVAL_QUERY = "network upgrade cost estimate point of interconnection"
@@ -75,9 +72,25 @@ ESTIMATED_OUTPUT_TOKENS = 120
 # not in tiktoken 0.14. it is the encoding tiktoken gives the gpt-4o, gpt-4.1, gpt-5 and o series.
 FALLBACK_ENCODING = "o200k_base"
 
-# the current lbnl snapshot carries no hand extracted cost column, so this only matters
-# if a future release of the workbook adds one under this name.
-LBNL_COST_COLUMN = "ix_cost_per_kw"
+# berkeley lab's pjm cost data has one row per project on this sheet. its network cost counts
+# every cost but the attachment facilities, in 2022 dollars per kW of nameplate capacity.
+LBNL_COSTS_SHEET = "data"
+LBNL_COSTS_COLUMNS = {
+    "Project #": "queue_id",
+    "Study Type": "study_type",
+    "Study Date": "study_date",
+    "Nameplate MW": "nameplate_mw",
+    "$2022 Network Cost/kW": "network_cost_per_kw",
+}
+
+# each extracted cost beside the megawatts it was divided by, by the rule in compute_cost_per_kw.
+VALIDATION_SQL = """
+    SELECT projects.queue_id, projects.cost_per_kw,
+        coalesce(nullif(study_extracts.studied_mw, 0), projects.capacity_mw) AS divided_by_mw
+    FROM projects LEFT JOIN study_extracts USING (queue_id)
+    WHERE projects.cost_per_kw IS NOT NULL
+    ORDER BY projects.queue_id
+"""
 
 
 class StudyExtract(BaseModel):
@@ -382,50 +395,70 @@ def _run_extraction(store: Chroma, pending: list[str]) -> dict[str, float]:
     return {"projects": extracted, "input_tokens": usage["input_tokens"], "cost": cost}
 
 
-def find_lbnl_workbook() -> Path | None:
-    """The first LBNL workbook in the queue raw directory, or None if there is none."""
-    matches = sorted(settings.queue_raw_dir.glob("*.xlsx"))
-    return matches[0] if matches else None
-
-
-def load_lbnl_reference(path: Path) -> dict[str, float] | None:
-    """Map queue id to LBNL's hand extracted cost per kw. None if the workbook has no such column."""
-    raw = pd.read_excel(path, sheet_name=LBNL_SHEET, header=LBNL_HEADER_ROW, engine="openpyxl")
-    if LBNL_COST_COLUMN not in raw.columns:
-        return None
-    reference = raw[["q_id", LBNL_COST_COLUMN]].dropna()
-    return dict(zip(reference["q_id"], reference[LBNL_COST_COLUMN]))
+def load_lbnl_costs(path: Path) -> dict[str, tuple[float, float, str]]:
+    """Map queue id to Berkeley Lab's network cost per kW, the nameplate MW it divides by, and the
+    study it read the cost from, such as "System Impact, August 2021"."""
+    raw = pd.read_excel(
+        path, sheet_name=LBNL_COSTS_SHEET, usecols=list(LBNL_COSTS_COLUMNS), engine="openpyxl"
+    )
+    costs = raw.rename(columns=LBNL_COSTS_COLUMNS).dropna(subset=["network_cost_per_kw"])
+    return {
+        str(row.queue_id).strip(): (
+            row.network_cost_per_kw,
+            row.nameplate_mw,
+            f"{row.study_type}, {row.study_date:%B %Y}",
+        )
+        for row in costs.itertuples()
+    }
 
 
 def run_validation() -> None:
-    """Print extracted cost_per_kw next to LBNL's reference figure for every project where both exist."""
-    workbook = find_lbnl_workbook()
-    if workbook is None:
-        print("no LBNL workbook in data/raw/queue, skipping validation")
-        return
-    reference = load_lbnl_reference(workbook)
-    if reference is None:
-        print("LBNL workbook has no hand extracted cost column, skipping validation")
-        return
+    """Print each extracted cost per kW beside Berkeley Lab's, for the projects it read by hand.
 
-    extracted = query_projects(
-        "SELECT queue_id, cost_per_kw FROM projects WHERE cost_per_kw IS NOT NULL"
+    Downloads Berkeley Lab's PJM cost data the first time, and makes no call to OpenAI.
+    """
+    extracted = query_projects(VALIDATION_SQL)
+    if not extracted:
+        print("no project has an extracted cost yet, so there is nothing to compare")
+        return
+    headers = {"User-Agent": settings.pdf_user_agent}
+    try:
+        with httpx.Client(
+            headers=headers, timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
+            path = fetch_lbnl_costs(client)
+    except (httpx.HTTPError, ValueError) as error:
+        print(f"could not get Berkeley Lab's PJM cost data: {error}")
+        return
+    reference = load_lbnl_costs(path)
+    rows = [(row, reference[row["queue_id"]]) for row in extracted if row["queue_id"] in reference]
+    print(
+        f"Projects with an extracted cost: {len(extracted)}. "
+        f"In Berkeley Lab's PJM cost data: {len(rows)}."
     )
-    rows = [
-        (row["queue_id"], row["cost_per_kw"], reference[row["queue_id"]])
-        for row in extracted
-        if row["queue_id"] in reference
-    ]
     if not rows:
-        print("no overlap between extracted projects and the LBNL reference")
         return
-
-    print(f"{'queue_id':<12}{'extracted':>14}{'reference':>14}{'difference':>14}")
-    for queue_id, extracted_value, reference_value in rows:
+    print(
+        "Costs are in dollars per kW. The difference is the extracted cost minus Berkeley Lab's, "
+        "and MW used is the megawatts the extracted cost was divided by."
+    )
+    print(
+        f"{'queue_id':<12}{'extracted':>11}{'Berkeley Lab':>14}{'difference':>12}"
+        f"{'MW used':>10}{'Berkeley Lab MW':>17}  Berkeley Lab's study"
+    )
+    for row, (lbnl_cost, nameplate_mw, study) in rows:
         print(
-            f"{queue_id:<12}{extracted_value:>14.2f}{reference_value:>14.2f}"
-            f"{extracted_value - reference_value:>14.2f}"
+            f"{row['queue_id']:<12}{row['cost_per_kw']:>11.2f}{lbnl_cost:>14.2f}"
+            f"{row['cost_per_kw'] - lbnl_cost:>12.2f}{row['divided_by_mw']:>10.1f}"
+            f"{nameplate_mw:>17.1f}  {study}"
         )
+    print(
+        "Berkeley Lab counts every cost except attachment facilities, divides by nameplate capacity "
+        "and gives 2022 dollars. The extracted cost is the study's network upgrades, probably in "
+        "the dollars of the study's year, as Berkeley Lab assumes, divided by the MW used. So the "
+        "two can differ even when both are read correctly, and more so if Berkeley Lab read a "
+        "different study from the report in data/raw/pdfs."
+    )
 
 
 def main() -> None:
@@ -435,14 +468,17 @@ def main() -> None:
     parser.add_argument(
         "--validate",
         action="store_true",
-        help="compare extracted cost_per_kw against LBNL reference figures",
+        help="set each extracted cost per kW beside the one Berkeley Lab read by hand",
     )
     parser.add_argument(
         "--rebuild", action="store_true", help="reprocess projects that already have a stored extract"
     )
     args = parser.parse_args()
     if args.validate:
-        run_validation()
+        try:
+            run_validation()
+        except FileNotFoundError as error:
+            raise SystemExit(f"could not compare the costs: {error}") from error
         return
     require_key_for_paid_run()
     extract_all(rebuild=args.rebuild)
