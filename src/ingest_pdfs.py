@@ -8,9 +8,10 @@ instead, for when PyMuPDF cannot parse a file.
 import argparse
 from pathlib import Path
 
+import fitz
+import pypdf
 import tiktoken
 from langchain_chroma import Chroma
-from langchain_community.document_loaders import PyMuPDFLoader, PyPDFLoader
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.vectorstores import VectorStoreRetriever
@@ -24,14 +25,48 @@ COLLECTION_NAME = "pjm_studies"
 # used only if the configured embed model is not in tiktoken's built in table.
 FALLBACK_ENCODING = "cl100k_base"
 
+# langchain-community's loader put a page's tables at its last paragraph break but one, or its only
+# one, looking for three line breaks before two at each step, and at the end of a page with none.
+# pymupdf's text of pjm's reports has no blank lines, so there the tables always go last. keeping
+# the rule keeps the pages, and so the chunks, the same as with that loader.
+PARAGRAPH_BREAKS = ("\n\n\n", "\n\n")
+
+
+def insert_tables(text: str, tables: str) -> str:
+    """Put a page's tables where langchain-community's loader put them."""
+
+    def insert(text: str, skip_last: bool) -> str | None:
+        for paragraph_break in PARAGRAPH_BREAKS:
+            position = text.rfind(paragraph_break)
+            if position != -1:
+                earlier = insert(text[:position], False) if skip_last else None
+                if earlier:
+                    return earlier + text[position:]
+                return text[:position] + paragraph_break + tables + text[position:]
+        return None
+
+    if not tables:
+        return text
+    return insert(text, True) or text + PARAGRAPH_BREAKS[-1] + tables
+
 
 def load_pdf_pages(path: Path, use_pypdf: bool = False) -> list[Document]:
-    """Load one pdf into a list of per page documents."""
+    """Load one pdf into a list of per page documents, numbered from 0."""
     if use_pypdf:
-        loader = PyPDFLoader(str(path))
+        texts = [page.extract_text() for page in pypdf.PdfReader(path).pages]
     else:
-        loader = PyMuPDFLoader(str(path), extract_tables="markdown")
-    return loader.load()
+        with fitz.open(path) as document:
+            texts = [
+                insert_tables(
+                    page.get_text(),
+                    "\n".join(table.to_markdown() for table in page.find_tables().tables),
+                )
+                for page in document
+            ]
+    return [
+        Document(page_content=text.strip(), metadata={"page": number})
+        for number, text in enumerate(texts)
+    ]
 
 
 def chunk_pages(pages: list[Document], queue_id: str, source: str) -> list[Document]:

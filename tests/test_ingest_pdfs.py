@@ -2,6 +2,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import fitz
 import pytest
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
@@ -11,7 +12,9 @@ from src.ingest_pdfs import (
     embed_new_pdfs,
     estimate_embedding_cost,
     existing_queue_ids,
+    insert_tables,
     load_and_chunk_pdf,
+    load_pdf_pages,
     main,
     open_store,
 )
@@ -35,6 +38,113 @@ def fixture_pdf(tmp_path, monkeypatch) -> Path:
     destination = settings.pdf_raw_dir / "ac2115.pdf"
     shutil.copy(real_pdf, destination)
     return destination
+
+
+def draw_table(page: fitz.Page, top: float, rows: list[tuple[str, str]]) -> None:
+    """Draw a two column table with ruled lines round every cell."""
+    for number, row in enumerate(rows):
+        left = 56
+        for cell, width in zip(row, (220, 120)):
+            box = fitz.Rect(left, top + 20 * number, left + width, top + 20 + 20 * number)
+            page.draw_rect(box, color=(0, 0, 0), width=0.8)
+            page.insert_text((box.x0 + 4, box.y1 - 6), cell, fontsize=9)
+            left += width
+
+
+def write_cost_table_pdf(path: Path) -> Path:
+    """Write a one page pdf whose cost summary is a table with ruled lines round every cell."""
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text((56, 70), "4 Cost Summary", fontsize=11)
+    draw_table(
+        page,
+        90,
+        [
+            ("Description", "Total Cost"),
+            ("Attachment Facilities", "$ 1,200,000"),
+            ("Total Costs", "$ 31,000,000"),
+        ],
+    )
+    document.save(path)
+    document.close()
+    return path
+
+
+def write_two_table_pdf(path: Path) -> Path:
+    """Write a one page pdf with its footer drawn first, then a heading, two tables and a line."""
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text((56, 780), "Page 7", fontsize=9)
+    page.insert_text((56, 60), "4 Cost Summary", fontsize=11)
+    draw_table(page, 80, [("Attachment Facilities", "$ 1,200,000"), ("Total Costs", "$ 31,000,000")])
+    draw_table(page, 160, [("Upgrade", "Cost"), ("n1234", "$ 900,000")])
+    page.insert_text((56, 240), "Costs are estimates.", fontsize=11)
+    document.save(path)
+    document.close()
+    return path
+
+
+def test_pymupdf_keeps_each_cost_and_its_amount_on_one_row(tmp_path) -> None:
+    # the page's own text puts every cell on a line of its own, which is why tables are added.
+    (page,) = load_pdf_pages(write_cost_table_pdf(tmp_path / "table.pdf"))
+    assert "4 Cost Summary" in page.page_content
+    assert "|Attachment Facilities|$ 1,200,000|" in page.page_content
+
+
+def test_the_pypdf_reader_adds_no_tables(tmp_path) -> None:
+    (page,) = load_pdf_pages(write_cost_table_pdf(tmp_path / "table.pdf"), use_pypdf=True)
+    assert "Attachment Facilities $ 1,200,000" in page.page_content
+    assert "|" not in page.page_content
+
+
+# langchain-community's loaders made exactly these pages of this pdf, so a change here changes the
+# passages, and so what is embedded.
+@pytest.mark.parametrize(
+    ("use_pypdf", "expected"),
+    [
+        (
+            False,
+            "Page 7\n4 Cost Summary\nAttachment Facilities\n$ 1,200,000\nTotal Costs\n$ 31,000,000\n"
+            "Upgrade\nCost\nn1234\n$ 900,000\nCosts are estimates.\n\n\n"
+            "|Attachment Facilities|$ 1,200,000|\n|---|---|\n|Total Costs|$ 31,000,000|\n\n\n"
+            "|Upgrade|Cost|\n|---|---|\n|n1234|$ 900,000|",
+        ),
+        (
+            True,
+            "Page 7\n4 Cost Summary\nAttachment Facilities $ 1,200,000\nTotal Costs $ 31,000,000\n"
+            "Upgrade Cost\nn1234 $ 900,000\nCosts are estimates.",
+        ),
+    ],
+)
+def test_each_reader_makes_the_page_the_old_loader_made(tmp_path, use_pypdf, expected) -> None:
+    (page,) = load_pdf_pages(write_two_table_pdf(tmp_path / "two-tables.pdf"), use_pypdf=use_pypdf)
+    assert page.page_content == expected
+
+
+@pytest.mark.parametrize("use_pypdf", [False, True])
+def test_each_reader_gives_one_document_per_page_numbered_from_zero(use_pypdf) -> None:
+    pages = load_pdf_pages(settings.sample_study_pdf, use_pypdf=use_pypdf)
+    assert [page.metadata for page in pages] == [{"page": 0}, {"page": 1}, {"page": 2}]
+    assert "Total Costs" in pages[1].page_content
+
+
+# the expected pages are what langchain-community's loader made of the same text, so the passages
+# stay the same as they were with it.
+@pytest.mark.parametrize(
+    ("text", "with_table"),
+    [
+        ("Costs follow.\n\nPage 4", "Costs follow.\n\nTABLE\n\nPage 4"),
+        ("Intro\n\nCosts follow.\n\nPage 4", "Intro\n\nTABLE\n\nCosts follow.\n\nPage 4"),
+        ("Intro\n\n\nCosts follow.\n\nPage 4", "Intro\n\n\nTABLE\n\n\nCosts follow.\n\nPage 4"),
+        ("One paragraph", "One paragraph\n\nTABLE"),
+    ],
+)
+def test_a_table_goes_in_where_the_old_loader_put_it(text, with_table) -> None:
+    assert insert_tables(text, "TABLE") == with_table
+
+
+def test_a_page_without_tables_keeps_its_text() -> None:
+    assert insert_tables("Intro\n\nPage 4", "") == "Intro\n\nPage 4"
 
 
 def test_load_and_chunk_pdf_tags_every_chunk_with_queue_id_and_source(fixture_pdf) -> None:

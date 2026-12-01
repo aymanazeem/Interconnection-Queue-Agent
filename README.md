@@ -58,7 +58,7 @@ These figures come from runs on 30 November 2026 at the default settings.
 
 ## Quickstart
 
-You need Python 3.11 to 3.14, `make`, and, for the paid steps, an OpenAI API key: the password that lets the code use OpenAI's models and bills your OpenAI account.
+You need Linux, or a Mac with Apple silicon and macOS 14 or later ([other systems](docs/decisions.md#every-installed-package-is-pinned)), with Python 3.11 to 3.14 and `make`. For the paid steps, you also need an OpenAI API key: the password that lets the code use OpenAI's models and bills your OpenAI account.
 
 ```
 make install              # creates .venv and installs the pinned packages
@@ -147,7 +147,7 @@ Downloads and built data go in `data/raw/`, `data/processed/` and `data/vectors/
 
 ## Built with
 
-Python 3.11 to 3.14, LangChain and LangGraph for the agent, and OpenAI's models: `gpt-6-luna`, with its reasoning (the hidden working-out it can do before it answers) switched off, for answers and extraction, and `text-embedding-3-small` for embeddings. DuckDB holds the panel, Chroma holds the passages and PyMuPDF reads the PDFs. Starlette and Uvicorn serve the chat page. `requirements.txt` pins the exact versions.
+Python 3.11 to 3.14, LangChain and LangGraph for the agent, and OpenAI's models: `gpt-6-luna`, with its reasoning (the hidden working-out it can do before it answers) switched off, for answers and extraction, and `text-embedding-3-small` for embeddings. DuckDB holds the panel, Chroma holds the passages and PyMuPDF reads the PDFs. Starlette and Uvicorn serve the chat page. `requirements.txt` pins every package to an exact version, and `make lock` rebuilds it from `requirements.in`, the list of packages the project uses directly ([why](docs/decisions.md#every-installed-package-is-pinned)).
 
 ## Sources and credits
 
