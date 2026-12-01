@@ -200,3 +200,45 @@ The model names and prices live in `src/config.py`.
 - Conversations live in memory, as with the terminal chat. Reloading the page starts a new one, and after the app restarts, a follow-up question asks you to start a new chat.
 - The page shows "Thinking…" until the whole answer is ready, rather than showing it word by word as the model writes.
 - Starting a new chat while an answer is on its way drops that answer from the page, but the agent still finishes it, and with `DRY_RUN=false` it is still paid for.
+
+## The PDFs are read with PyMuPDF and PyPDF directly
+
+**Decision.** `src/ingest_pdfs.py` calls PyMuPDF, or PyPDF with `--loader pypdf`, itself, instead of going through the PDF loaders of `langchain-community`, a collection of add-ons to LangChain. It makes the same pages the loaders made: each page's text and, with PyMuPDF, every table found on the page in Markdown, in the same place. So the passages, and the cost of embedding them, stay the same.
+
+**Why.**
+- LangChain [retired `langchain-community`](https://github.com/langchain-ai/langchain-community/issues/674) in May 2026, and it is no longer actively maintained. Every `make embed` printed a warning saying so.
+- The project used only its two PDF loaders, and the code that replaces them is about 30 lines.
+- Four packages leave the install: `langchain-community`, and `langchain-classic`, SQLAlchemy and `httpx-sse`, which only it needed.
+
+**Alternatives.**
+- **Keeping `langchain-community`** at its pinned version. It still works, but gets no more fixes.
+- **[`langchain-pymupdf4llm`](https://github.com/pymupdf/langchain-pymupdf4llm),** a LangChain package from PyMuPDF's makers. It turns each page into Markdown in its own way, so every passage would change, and I'd need the paid runs to check that the extraction still finds the costs.
+- **Another PDF library.** That would change the passages too. Comparing readers is in [future work](future_work.md).
+
+**Evidence.**
+- I read every PDF I have, 34 files with 1,556 pages, with both the old loaders and the new code: 28 AG1 reports, including the default 25, five reports of AC2-093, AF1-236 and AF2-353 of up to 206 pages, and the test fixture. Every page came out the same, with both readers.
+- For every short arrangement of letters, spaces and line breaks, 186,873 in all, with and without a table, the new code puts the table where the old loader's own code does.
+- The embedding dry run on the default 25 reports gives the same 5,499 passages and 1,980,104 tokens as before.
+- Tests check where a table goes on a page, that a ruled cost table keeps each cost and its amount on one row, that `--loader pypdf` adds no tables, and that pages are numbered from 0.
+
+**Trade-offs.**
+- To keep the passages the same, the new code keeps two habits of the old loader. A table's text appears twice, once as the page reads and once in Markdown. And the Markdown goes in near the end of the page, not where the table is.
+- A passage now records only its page, project and file name. The old loaders also stored up to 14 details of the PDF, such as its file path, page count and creation date, which nothing read. Passages embedded before keep them.
+
+## Every installed package is pinned
+
+**Decision.** `requirements.in` lists the 24 packages the project uses directly, each at an exact version. `make lock` runs [uv](https://docs.astral.sh/uv/), a tool that works out which versions of Python packages fit together, to pin these and every package they need in `requirements.txt`: 139 packages, for Python 3.11 to 3.14 on any operating system. Where a package needs a different version on some systems, a condition picks it. numpy, for example, is 2.4.6 on Python 3.11, and 2.5.5, which needs Python 3.12 or later, from 3.12. `make install` and the GitHub checks install `requirements.txt` with pip.
+
+**Why.** `requirements.txt` used to pin only the packages the project uses directly. pip chose the newest release of the more than 100 others they need on the day of the install, so a new release of any of them could change or break an install with no change to this repository.
+
+**Alternatives.**
+- **`pip freeze`,** which lists what one environment has installed. It would pin what one Python version on one system needs, such as numpy 2.5.5, which doesn't install on Python 3.11.
+- **pip-tools,** the older tool for this job. [Its README](https://github.com/jazzband/pip-tools#cross-environment-usage-of-requirementsinrequirementstxt-and-pip-compile) says to run it on each Python version and system separately, so each would need its own file.
+- **A fingerprint (hash) of every file,** which pip checks before it installs anything. It guards against a download being swapped for another file, but makes `requirements.txt` nine times longer: 4,333 lines rather than 476.
+- **uv's own project files,** `pyproject.toml` and `uv.lock`. Installing from them needs uv. pip reads `requirements.txt`, so installing still needs only Python.
+
+**Evidence.** I installed `requirements.txt` into new environments for Python 3.11 and 3.14 with uv, and for 3.13 with pip, as `make install` does, and every test passed in each. Running `make lock` again gives the same file. The GitHub checks install it with pip on Linux, with Python 3.11 and 3.14.
+
+**Trade-offs.**
+- Changing a package needs uv as well as pip: edit `requirements.in`, then run `make lock`.
+- Nothing updates by itself, security fixes included. `make lock` keeps the versions already in `requirements.txt` where they still fit. To move them to the newest versions, delete `requirements.txt` and run `make lock`. The 24 packages in `requirements.in` move only when I change them there.

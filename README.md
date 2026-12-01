@@ -146,7 +146,7 @@ Downloads and built data go in `data/raw/`, `data/processed/` and `data/vectors/
 
 ## Built with
 
-Python 3.11 to 3.14, LangChain and LangGraph for the agent, and OpenAI's models: `gpt-6-luna`, with its reasoning (the hidden working-out it can do before it answers) switched off, for answers and extraction, and `text-embedding-3-small` for embeddings. DuckDB holds the panel, Chroma holds the passages and PyMuPDF reads the PDFs. Starlette and Uvicorn serve the chat page. `requirements.txt` pins the exact versions.
+Python 3.11 to 3.14, LangChain and LangGraph for the agent, and OpenAI's models: `gpt-6-luna`, with its reasoning (the hidden working-out it can do before it answers) switched off, for answers and extraction, and `text-embedding-3-small` for embeddings. DuckDB holds the panel, Chroma holds the passages and PyMuPDF reads the PDFs. Starlette and Uvicorn serve the chat page. `requirements.txt` pins every package to an exact version, and `make lock` rebuilds it from `requirements.in`, the list of packages the project uses directly ([why](docs/decisions.md#every-installed-package-is-pinned)).
 
 ## Sources and credits
 
