@@ -13,13 +13,9 @@ import duckdb
 from langchain_core.documents import Document
 from langchain_core.tools import tool
 
-from src.config import settings
+from src.config import MAX_QUERY_ROWS, settings
 from src.ingest_pdfs import get_retriever
 from src.ingest_queue import query_projects
-
-# a careless SELECT could pull thousands of rows into the model context, so cap what the
-# tool hands back whatever the query itself asks for.
-MAX_QUERY_ROWS = 50
 
 DATA_END = f"{settings.lbnl_data_end.day} {settings.lbnl_data_end:%B %Y}"
 
@@ -98,16 +94,16 @@ interpreting evidence, not as facts about any specific project in the panel.
   For projects whose latest study came out in 2020 to 2022, network upgrades beyond the point of
   interconnection, the part of the cost closest to cost_per_kw, averaged 563 dollars per kW for
   withdrawn projects, 227 for projects still being studied and 71 for projects that completed
-  their studies, in 2022 dollars. For withdrawn projects that was 94 percent of their total
-  interconnection cost. Berkeley Lab judges these costs likely a key driver of those withdrawals
-  (Berkeley Lab, Interconnection Cost Analysis in the PJM Territory, 2023).
+  their studies, in 2022 dollars. For withdrawn projects that was 94 percent of their average
+  total interconnection cost. Berkeley Lab judges their high costs likely a key driver of those
+  withdrawals (Berkeley Lab, Interconnection Cost Analysis in the PJM Territory, 2023).
 - A few very expensive projects pull those averages up. Half the withdrawn projects in those years
   had a total interconnection cost below 244 dollars per kW, against 85 for projects still being
   studied and 30 for projects that completed their studies (Berkeley Lab, the same PJM analysis).
-- When a project withdraws, the projects behind it in the queue may need new studies, which can
-  delay them and raise their costs, and the cost of network upgrades it shared with them can shift
-  onto them. FERC finds that this can lead to further, cascading withdrawals (FERC Order No. 2023,
-  paragraphs 47, 49, 793, 798 and 799)."""
+- When a project withdraws, projects studied with it or behind it in the queue may need new
+  studies, which can delay them and raise their costs, and the cost of network upgrades it shared
+  with them can shift onto them. FERC finds that this can lead to further, cascading withdrawals
+  (FERC Order No. 2023, paragraphs 47, 49, 793, 798 and 799)."""
 
 
 def _format_rows(rows: list[dict]) -> str:
@@ -117,7 +113,10 @@ def _format_rows(rows: list[dict]) -> str:
     shown = rows[:MAX_QUERY_ROWS]
     lines = [json.dumps(row, default=str) for row in shown]
     if len(rows) > MAX_QUERY_ROWS:
-        lines.append(f"showing {MAX_QUERY_ROWS} of {len(rows)} rows, refine with aggregation or a LIMIT.")
+        lines.append(
+            f"showing the first {MAX_QUERY_ROWS} rows of more than {MAX_QUERY_ROWS}, "
+            "refine with aggregation or a LIMIT."
+        )
     return "\n".join(lines)
 
 
@@ -137,7 +136,8 @@ def _format_passages(passages: list[Document]) -> str:
 def query_queue(sql: str) -> str:
     """Return rows for a read only SELECT against the panel, capped and formatted as text."""
     try:
-        rows = query_projects(sql)
+        # one row past the cap is enough to know the query returned more.
+        rows = query_projects(sql, max_rows=MAX_QUERY_ROWS + 1)
     except (ValueError, FileNotFoundError, duckdb.Error) as error:
         # hand the failure back as text, so the model can correct its SQL or report a missing panel.
         return f"query failed, {error}"

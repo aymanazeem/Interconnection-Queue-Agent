@@ -342,8 +342,12 @@ def _reject_if_not_select(sql: str) -> None:
         raise ValueError("only select statements are allowed, optionally starting with a WITH clause")
 
 
-def query_projects(sql: str) -> list[dict]:
-    """Run a read only SQL query against the projects table and return rows as dicts."""
+def query_projects(sql: str, max_rows: int | None = None) -> list[dict]:
+    """Run a read only SQL query against the projects table and return rows as dicts.
+
+    With max_rows, it stops reading after that many rows, so a query that would return millions
+    of rows never loads them all.
+    """
     _reject_if_not_select(sql)
     if not settings.queue_db_path.exists():
         raise FileNotFoundError(
@@ -354,13 +358,31 @@ def query_projects(sql: str) -> list[dict]:
     connection = duckdb.connect(
         str(settings.queue_db_path), read_only=True, config={"enable_external_access": False}
     )
-    timer = threading.Timer(QUERY_TIMEOUT_SECONDS, connection.interrupt)
+    # an interrupt that lands while rows are being read surfaces as another DuckDB error, so the
+    # timer records that it fired.
+    stopped = threading.Event()
+
+    def stop() -> None:
+        stopped.set()
+        connection.interrupt()
+
+    timer = threading.Timer(QUERY_TIMEOUT_SECONDS, stop)
     timer.start()
     try:
         cursor = connection.execute(sql)
         columns = [column[0] for column in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
-    except duckdb.InterruptException as error:
+        # each row becomes a dict, so a repeated column name would silently drop a column.
+        repeated = sorted({column for column in columns if columns.count(column) > 1})
+        if repeated:
+            raise ValueError(
+                f"the query returns more than one column named {', '.join(repeated)}, "
+                "give each its own name with AS"
+            )
+        rows = cursor.fetchall() if max_rows is None else cursor.fetchmany(max_rows)
+        return [dict(zip(columns, row)) for row in rows]
+    except duckdb.Error as error:
+        if not stopped.is_set():
+            raise
         raise ValueError(
             f"the query ran for more than {QUERY_TIMEOUT_SECONDS:g} seconds and was stopped, "
             "simplify it, for example by removing a join"

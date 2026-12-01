@@ -49,6 +49,10 @@ TEMPERATURE = 0
 # a runaway join written by the agent, which would otherwise hang it.
 QUERY_TIMEOUT_SECONDS = 10.0
 
+# a careless SELECT could pull thousands of rows into the model context, so the query tool reads
+# at most one row more than this, enough to tell the agent there were more.
+MAX_QUERY_ROWS = 50
+
 
 def token_cost(
     model: str,

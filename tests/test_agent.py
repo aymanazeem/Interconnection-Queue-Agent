@@ -18,10 +18,10 @@ from src.agent import (
     ask,
     build_agent,
 )
-from src.config import settings
+from src.config import MAX_QUERY_ROWS, settings
 from src.ingest_pdfs import open_store
 from src.ingest_queue import CREATE_PROJECTS_TABLE, FUEL_MAP, STATUS_MAP
-from src.tools import GROUNDING_FINDINGS, MAX_QUERY_ROWS, query_queue, search_studies
+from src.tools import GROUNDING_FINDINGS, query_queue, search_studies
 from tests.openai_stub import StubOpenAI
 
 
@@ -131,7 +131,7 @@ def _use_looping_model(monkeypatch) -> None:
     monkeypatch.setattr(settings, "dry_run", False)
     monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
     monkeypatch.setattr("src.agent.ChatOpenAI", lambda **kwargs: LoopingFakeChatModel())
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: [{"n": 1}])
+    monkeypatch.setattr("src.tools.query_projects", lambda sql, max_rows=None: [{"n": 1}])
 
 
 def test_a_question_that_hits_the_step_limit_gets_a_plain_reply(monkeypatch) -> None:
@@ -158,7 +158,7 @@ def test_a_chat_carries_on_after_a_tool_fails(monkeypatch) -> None:
         raise RuntimeError("the embedding call was refused")
 
     monkeypatch.setattr("src.tools.get_retriever", refuse)
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: [{"n": 1}])
+    monkeypatch.setattr("src.tools.query_projects", lambda sql, max_rows=None: [{"n": 1}])
     conversation = Conversation()
     with pytest.raises(RuntimeError, match="refused"):
         conversation.ask("why is the upgrade cost so high")
@@ -193,7 +193,7 @@ def test_a_queue_style_question_routes_to_query_queue(monkeypatch) -> None:
 
     seen = {}
 
-    def fake_query_projects(sql: str) -> list[dict]:
+    def fake_query_projects(sql: str, max_rows: int | None = None) -> list[dict]:
         seen["sql"] = sql
         return [{"queue_id": "ac2115", "cost_per_kw": 90.0}]
 
@@ -318,18 +318,26 @@ def test_query_queue_surfaces_the_read_only_guard_refusal() -> None:
     assert "failed" in result.lower()
 
 
-def test_query_queue_caps_the_rows_it_returns(monkeypatch) -> None:
+def test_query_queue_caps_the_rows_it_reads_and_returns(monkeypatch) -> None:
     many = [{"queue_id": f"id{index}"} for index in range(MAX_QUERY_ROWS * 3)]
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: many)
+    asked = {}
+
+    def fake_query_projects(sql: str, max_rows: int | None = None) -> list[dict]:
+        asked["max_rows"] = max_rows
+        return many[:max_rows]
+
+    monkeypatch.setattr("src.tools.query_projects", fake_query_projects)
     result = query_queue.invoke({"sql": "SELECT queue_id FROM projects"})
+    # one row past the cap is read, so the tool can say there were more.
+    assert asked["max_rows"] == MAX_QUERY_ROWS + 1
     lines = result.splitlines()
     # capped rows plus one truncation notice line.
     assert len(lines) == MAX_QUERY_ROWS + 1
-    assert f"of {len(many)} rows" in result
+    assert f"more than {MAX_QUERY_ROWS}" in lines[-1]
 
 
 def test_query_queue_reports_when_no_rows_match(monkeypatch) -> None:
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: [])
+    monkeypatch.setattr("src.tools.query_projects", lambda sql, max_rows=None: [])
     result = query_queue.invoke({"sql": "SELECT * FROM projects WHERE false"})
     assert "no rows" in result.lower()
 
@@ -408,8 +416,9 @@ def test_system_prompt_carries_the_findings_and_the_withdrawal_caveats() -> None
     assert "preliminary" in lowered
     # comparing a count based share to a capacity share needs the basis called out.
     assert "counting projects" in lowered or "capacity share" in lowered
-    # the research costs and cost_per_kw are in different years' dollars.
-    assert "dollars of its own year" in lowered
+    # the research costs and cost_per_kw differ in their dollars and in the megawatts they divide by.
+    assert "2022 dollars per kw of each plant's nameplate capacity" in lowered
+    assert "megawatts the study assessed" in lowered
 
 
 def test_the_agent_asks_with_reasoning_off_and_both_tools_on_chat_completions(monkeypatch) -> None:

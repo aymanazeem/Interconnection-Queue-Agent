@@ -96,22 +96,24 @@ The model names and prices live in `src/config.py`.
 
 ## Limits on the agent's database queries
 
-**Decision.** The agent's SQL must be a single query that starts with `SELECT`, or with `WITH`, which names a sub-query for the main `SELECT` to use. A query still running after 10 seconds is stopped, and the agent is told to simplify it.
+**Decision.** The agent's SQL must be a single query that starts with `SELECT`, or with `WITH`, which names a sub-query for the main `SELECT` to use. A query still running after 10 seconds is stopped, and the agent is told to simplify it. The tool reads at most 51 rows of a result: it shows the agent the first 50 and says if there are more. It refuses a result with two columns of the same name, because each row reaches the agent as a set of named values, so one of the two would be lost.
 
 **Why.**
 - **`WITH` is a common way to write a query in steps**, for example picking out a group of projects before ranking them.
-- **It is safe to allow.** The connection is read-only, so a `WITH` that tries to change the table fails, and external access stays off, so it can't read a file either.
-- **One bad join could hang the agent.** A join pairs the rows of one table with the rows of another. The panel has 7,666 rows, so joining it to itself twice makes about 450 billion combinations of rows.
+- **It is safe to allow.** The connection is read-only, so a `WITH` that tries to change the table fails, and external access stays off, so it can't read a file either. It also adds nothing new, since a query that starts with `SELECT` could already contain one, as in `SELECT * FROM (WITH …)`.
+- **One bad join could hang the agent.** A join pairs the rows of one table with the rows of another. Without a condition saying which rows belong together, it pairs every row with every other. The panel has 7,666 rows, so joining it to itself twice that way makes about 450 billion combinations.
 
 **Alternatives.**
 - **Relying on the agent's step limit.** It counts the agent's steps, not time, so it can't stop one slow query.
-- **Limiting memory, or the number of rows a query returns.** Neither stops a slow query that returns few rows.
+- **Limiting memory, or the number of rows, instead of time.** Neither stops a slow query that returns few rows, such as a count over a join like the one above. The row limit is still worth having beside the time limit: without it, a query returning millions of rows would load them all, only for the tool to show 50.
 
 **Evidence.**
 - Tests check that a `WITH` query runs, that a `WITH` that tries to delete rows fails and leaves the table unchanged, and that a deliberately slow join is stopped with a plain message.
+- DuckDB hands back a large result a batch at a time, so the stop can land while the rows are being read. DuckDB then sometimes reports it as a different error. Tests check that both get the same plain message.
+- Further tests check that a query that would return billions of rows reads only the first 51, that a result with two columns of the same name is refused, and that words which only begin like `SELECT` or `WITH`, such as `selection` and `WITHOUT`, are refused.
 - On my laptop, typical queries on the panel, including a `WITH`, a join and a join of the panel to itself, each took under 40 milliseconds, opening the connection included.
 
-**Trade-off.** A heavy but legitimate query on a much larger panel could hit the limit. It is one setting, `QUERY_TIMEOUT_SECONDS` in `src/config.py`.
+**Trade-off.** A heavy but legitimate query on a much larger panel could hit the limit. It is one setting, `QUERY_TIMEOUT_SECONDS` in `src/config.py`, next to the row limit, `MAX_QUERY_ROWS`.
 
 ## Searching one project's report
 
@@ -127,13 +129,15 @@ The model names and prices live in `src/config.py`.
 
 **Trade-off.** The `queue_id` must match exactly, apart from spaces around it, so a mistyped one finds nothing. The tool then says so and suggests checking the ID with `query_queue`.
 
+**Uncertain.** The tests use a stand-in for the model. Nothing yet checks whether the real model passes a `queue_id` when a question is about one project: the evaluation only checks that it searches the reports.
+
 ## What the agent is told about withdrawals
 
 **Decision.** The agent's instructions carry four research findings, each with its source, as background for judging a project's risk of withdrawing:
 - Across the United States, about 13% of the generation and storage capacity that asked to connect between 2000 and 2020 was running by the end of 2025, and about 75% had withdrawn.
-- In PJM, projects that withdrew had the highest estimated costs. For projects whose latest study came out in 2020 to 2022, network upgrades averaged $563 per kW for withdrawn projects, $227 for projects still being studied and $71 for projects that had finished their studies, in 2022 dollars. For withdrawn projects, that was 94% of their total cost. Berkeley Lab judges these costs "likely a key driver" of the withdrawals.
+- In PJM, projects that withdrew had the highest estimated costs. For projects whose latest study came out in 2020 to 2022, network upgrades averaged $563 per kW for withdrawn projects, $227 for projects still being studied and $71 for projects that had finished their studies, in 2022 dollars. For withdrawn projects, that was 94% of their average total cost. Berkeley Lab judges their high costs "likely a key driver" of the withdrawals.
 - A few very expensive projects pull those averages up. Half the withdrawn projects in those years had a total cost below $244 per kW, against $85 for projects still being studied and $30 for those that had finished.
-- When a project withdraws, the projects behind it in the queue may need new studies, which can delay them and raise their costs, and the cost of network upgrades it shared with them can shift onto them. FERC finds that this can lead to further, cascading withdrawals.
+- When a project withdraws, projects studied with it or behind it in the queue may need new studies, which can delay them and raise their costs, and the cost of network upgrades it shared with them can shift onto them. FERC finds that this can lead to further, cascading withdrawals.
 
 The instructions also say that a quoted study cost is a preliminary estimate, which a later study can change.
 
@@ -141,7 +145,7 @@ The instructions also say that a quoted study cost is a preliminary estimate, wh
 - **The agent should reason from published evidence and cite it.** Each finding keeps its source's scope: national or PJM only, capacity or project counts, the years it covers, and whether a cost is an average or a median.
 - **The panel's cost is network upgrades only.** So the agent gets Berkeley Lab's network upgrade averages to compare `cost_per_kw` with, not total costs.
 - **Averages alone mislead.** Costs are so uneven that the averages sit well above the typical project. The medians, which the brief gives for total cost in these years, show where the middle project sits.
-- **The dollars are from different years.** Berkeley Lab's figures are in 2022 dollars, while `cost_per_kw` is in the dollars of its study's year. The agent is told this, and to treat a comparison between them as a rough guide.
+- **The dollars and the megawatts differ.** Berkeley Lab's figures are in 2022 dollars per kW of nameplate capacity, the plant's rated maximum output. `cost_per_kw` is likely in the dollars of its study's year, as Berkeley Lab assumes for PJM's studies (page 4), and is per kW of the megawatts the study assessed. The two sizes can differ: AG1-462 has a capacity of 255 MW in the panel, but [its report](https://www.pjm.com/pjmfiles/pub/planning/project-queues/feas_docs/ag1462_fea.pdf) studied 300 MW. The agent is told this, and to treat a comparison between them as a rough guide.
 
 **Alternatives.**
 - **No findings at all.** The agent would judge risk from a project's own numbers with nothing to compare them with, or from what it learned in training, which it can't cite.
@@ -151,7 +155,7 @@ The instructions also say that a quoted study cost is a preliminary estimate, wh
 **Evidence.** I checked each finding against its source on 30 November 2026:
 - [Queued Up: 2026 Edition](https://emp.lbl.gov/publications/queued-2026-edition-characteristics) (Berkeley Lab) for the 13% and 75%.
 - [Interconnection Cost Analysis in the PJM Territory](https://emp.lbl.gov/publications/interconnection-cost-analysis-pjm) (Seel and others, Berkeley Lab, January 2023) for the PJM averages, medians and the 94% share, from its summary, section 3.2 and footnote 1. The brief dates each project by its latest study.
-- [FERC Order No. 2023](https://www.govinfo.gov/content/pkg/FR-2023-09-06/html/2023-16628.htm): paragraphs 47 and 49 for the delays and costs that a withdrawal passes to the projects behind it, 798 for shared network upgrade costs, and 793 and 799 for cascading withdrawals.
+- [FERC Order No. 2023](https://www.govinfo.gov/content/pkg/FR-2023-09-06/html/2023-16628.htm): paragraphs 47 and 49 for the delays and costs that a withdrawal passes to other projects, 798 for the network upgrade costs it shared with projects in the same cluster, the group studied together, and 793 and 799 for cascading withdrawals.
 
 Tests check that each finding ends with its source, and that the findings keep the 94% share, the note that the national shares are not PJM figures, and which research figure is closest to `cost_per_kw`.
 
