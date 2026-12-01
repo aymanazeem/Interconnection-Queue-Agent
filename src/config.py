@@ -45,6 +45,15 @@ SERVICE_TIER = "default"
 # should vary as little as possible between runs.
 TEMPERATURE = 0
 
+# how long a query on the panel may run before it is stopped. the panel holds under ten thousand
+# rows, so a sensible query takes milliseconds, and one still running after this is almost always
+# a runaway join written by the agent, which would otherwise hang it.
+QUERY_TIMEOUT_SECONDS = 10.0
+
+# a careless SELECT could pull thousands of rows into the model context, so the query tool reads
+# at most one row more than this, enough to tell the agent there were more.
+MAX_QUERY_ROWS = 50
+
 
 def token_cost(
     model: str,

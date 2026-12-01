@@ -7,11 +7,12 @@ PYTHON ?= python3
 PY := ./.venv/bin/python
 PIP := ./.venv/bin/pip
 
-.PHONY: help install data panel fetch embed extract eval app check test clean
+.PHONY: help install lock data panel fetch embed extract eval app check test clean
 
 help:
 	@echo "Targets, with the pipeline steps in the order a fresh clone runs them:"
 	@echo "  install   create ./.venv if missing and install the pinned packages (PYTHON=... picks Python 3.11 to 3.14)"
+	@echo "  lock      pin every package in requirements.txt after a change to requirements.in (needs uv)"
 	@echo "  check     show what is set up so far, with no API call"
 	@echo "  data      download Berkeley Lab's queue workbook and check its checksum"
 	@echo "  panel     build the DuckDB panel of PJM projects from the workbook"
@@ -31,6 +32,14 @@ install: $(PIP)
 $(PIP):
 	@$(PYTHON) -c 'import sys; v = sys.version_info[:2]; sys.exit("Python 3.11 to 3.14 is needed, found %s. Try: make install PYTHON=python3.13" % sys.version.split()[0]) if not (3, 11) <= v <= (3, 14) else None'
 	$(PYTHON) -m venv .venv
+
+# pins requirements.in, and every package it needs, for Python 3.11 to 3.14, with uv
+# (https://docs.astral.sh/uv/). it keeps the versions already in requirements.txt where they still
+# fit, so only a change to requirements.in moves them.
+lock:
+	uv pip compile requirements.in --universal --python-version 3.11 --no-header --quiet -o requirements.txt
+	@printf '%s\n' "# every package that installs, at exact versions. edit requirements.in, then run make lock" | cat - requirements.txt > requirements.txt.tmp
+	@mv requirements.txt.tmp requirements.txt
 
 check:
 	$(PY) -m src.cli setup-check

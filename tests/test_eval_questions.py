@@ -150,7 +150,7 @@ def test_the_eval_without_a_panel_exits_with_a_plain_message(tmp_path, monkeypat
 def looping_agent(monkeypatch):
     monkeypatch.setattr(settings, "openai_api_key", "fake-key-for-test")
     monkeypatch.setattr("src.agent.ChatOpenAI", lambda **kwargs: MeteredLoopingModel())
-    monkeypatch.setattr("src.tools.query_projects", lambda sql: [{"n": 1}])
+    monkeypatch.setattr("src.tools.query_projects", lambda sql, max_rows=None: [{"n": 1}])
     monkeypatch.setattr(eval_questions, "get_querying_store", lambda: None)
 
 
